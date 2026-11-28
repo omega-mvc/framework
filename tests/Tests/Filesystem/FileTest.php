@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Filesystem;
 
 use Omega\Filesystem\Adapter\Memory\InMemory;
+use Omega\Filesystem\Contracts\MetadataSupporterInterface;
 use Omega\Filesystem\Exception\FileNotFoundException;
 use Omega\Filesystem\File;
 use Omega\Filesystem\Filesystem;
@@ -113,5 +114,28 @@ final class FileTest extends TestCase
     {
         $file = $this->fs->get('missing.txt', true);
         $this->assertSame(0, $file->getSize());
+    }
+
+    public function testSetsMetadataOnAdapterThatSupportsIt(): void
+    {
+        $adapter = new class (['test.txt' => 'Hello World']) extends InMemory implements MetadataSupporterInterface {
+            /** @var array<string, array<string, mixed>> */
+            public array $metadata = [];
+
+            public function setMetadata(string $key, array $content): void
+            {
+                $this->metadata[$key] = $content;
+            }
+
+            public function getMetadata(string $key): array
+            {
+                return $this->metadata[$key] ?? [];
+            }
+        };
+
+        $file = (new Filesystem($adapter))->get('test.txt');
+        $file->getContent(['visibility' => 'private']);
+
+        $this->assertSame(['visibility' => 'private'], $adapter->getMetadata('test.txt'));
     }
 }
