@@ -10,6 +10,8 @@ use Tests\TestCase;
 use function Omega\Collection\data_get;
 
 #[CoversFunction('Omega\Collection\data_get')]
+#[CoversFunction('Omega\Collection\data_get_segments')]
+#[CoversFunction('Omega\Collection\data_get_wildcard')]
 final class DataGetTest extends TestCase
 {
     /** @var array<string, mixed> */

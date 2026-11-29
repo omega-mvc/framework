@@ -16,11 +16,14 @@ declare(strict_types=1);
 
 namespace Omega\Collection;
 
+use function array_filter;
 use function array_key_exists;
+use function array_map;
 use function array_slice;
+use function array_values;
 use function count;
 use function explode;
-use function implode;
+use function is_array;
 
 /**
  * This file contains helper functions to work with Collection and arrays:
@@ -96,32 +99,63 @@ function collection_immutable(array $collection = []): CollectionImmutable
  */
 function data_get(array $array, int|string $key, mixed $default = null): mixed
 {
+    /** @var list<string> $segments */
     $segments = explode('.', (string) $key);
-    $current  = $array;
 
-    foreach ($segments as $index => $segment) {
-        if (!is_array($current)) {
-            return $default;
-        }
+    return data_get_segments($array, $segments, $default);
+}
 
-        if ('*' === $segment) {
-            $values = [];
-            foreach ($current as $item) {
-                $value = data_get(is_array($item) ? $item : [], implode('.', array_slice($segments, $index + 1)));
-                if (null !== $value) {
-                    $values[] = $value;
-                }
-            }
-
-            return $values ?: $default;
-        }
-
-        if (!array_key_exists($segment, $current)) {
-            return $default;
-        }
-
-        $current = $current[$segment];
+/**
+ * Traverse the remaining segments of a dot-notation key.
+ *
+ * @param mixed        $current  Current value during traversal
+ * @param list<string> $segments Segments still to traverse
+ * @param mixed        $default  Value returned when a segment cannot be resolved
+ * @return mixed The resolved value or the default
+ */
+function data_get_segments(mixed $current, array $segments, mixed $default): mixed
+{
+    if ([] === $segments) {
+        return $current;
     }
 
-    return $current;
+    if (!is_array($current)) {
+        return $default;
+    }
+
+    $segment = $segments[0];
+
+    if ('*' === $segment) {
+        return data_get_wildcard($current, array_slice($segments, 1), $default);
+    }
+
+    if (!array_key_exists($segment, $current)) {
+        return $default;
+    }
+
+    return data_get_segments($current[$segment], array_slice($segments, 1), $default);
+}
+
+/**
+ * Resolve a wildcard segment against the current array.
+ *
+ * @param array<array-key, mixed> $current  Items to walk
+ * @param list<string>            $segments Segments after the wildcard
+ * @param mixed                   $default  Value returned when no value matches
+ * @return mixed The collected values or the default
+ */
+function data_get_wildcard(array $current, array $segments, mixed $default): mixed
+{
+    /** @var list<string> $suffix */
+    $suffix = [] === $segments ? [''] : $segments;
+
+    $values = array_values(array_filter(
+        array_map(
+            static fn (mixed $item): mixed => data_get_segments(is_array($item) ? $item : [], $suffix, null),
+            $current
+        ),
+        static fn (mixed $value): bool => null !== $value
+    ));
+
+    return [] === $values ? $default : $values;
 }
