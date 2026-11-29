@@ -34,6 +34,9 @@ use Omega\Filesystem\Util\Checksum;
 use Omega\Filesystem\Util\Path;
 use Omega\Filesystem\Util\Size;
 
+use function array_filter;
+use function array_map;
+use function array_reduce;
 use function file_get_contents;
 use function file_exists;
 use function filemtime;
@@ -41,6 +44,7 @@ use function file_put_contents;
 use function is_dir;
 use function is_file;
 use function is_link;
+use function iterator_to_array;
 use function ltrim;
 use function mkdir;
 use function realpath;
@@ -175,8 +179,18 @@ class Local implements
     {
         $this->ensureDirectoryExists($this->directory, $this->create);
 
+        return $this->collectKeysFromIterator($this->createKeyIterator());
+    }
+
+    /**
+     * Creates the iterator used to collect the filesystem keys.
+     *
+     * @return iterable<int, mixed>
+     */
+    protected function createKeyIterator(): iterable
+    {
         try {
-            $files = new RecursiveIteratorIterator(
+            return new RecursiveIteratorIterator(
                 new RecursiveDirectoryIterator(
                     $this->directory,
                     FilesystemIterator::SKIP_DOTS | FilesystemIterator::UNIX_PATHS
@@ -184,15 +198,28 @@ class Local implements
                 RecursiveIteratorIterator::CHILD_FIRST
             );
         } catch (Exception) {
-            $files = new EmptyIterator();
+            return new EmptyIterator();
         }
+    }
 
-        $keys = [];
-        foreach ($files as $file) {
-            if ($file instanceof \SplFileInfo) {
-                $keys[] = $this->computeKey($file->getPathname());
-            }
-        }
+    /**
+     * Collects and sorts the keys yielded by the given iterator.
+     *
+     * @param iterable<int, mixed> $files The iterator to collect from.
+     * @return array<int, string>
+     */
+    protected function collectKeysFromIterator(iterable $files): array
+    {
+        $items = array_filter(
+            iterator_to_array($files, false),
+            static fn (mixed $file): bool => $file instanceof \SplFileInfo
+        );
+
+        $keys = array_map(
+            fn (\SplFileInfo $file): string => $this->computeKey($file->getPathname()),
+            $items
+        );
+
         sort($keys);
 
         return $keys;
@@ -403,32 +430,60 @@ class Local implements
             );
         }
 
-        $status = true;
-
-        if (file_exists($directory)) {
-            $iterator = new RecursiveIteratorIterator(
-                new RecursiveDirectoryIterator(
-                    $directory,
-                    FilesystemIterator::SKIP_DOTS | FilesystemIterator::UNIX_PATHS
-                ),
-                RecursiveIteratorIterator::CHILD_FIRST
-            );
-
-            foreach ($iterator as $item) {
-                if ($item instanceof \SplFileInfo) {
-                    $path = $item->getPathname();
-
-                    if ($item->isDir()) {
-                        $status = $status && rmdir($path);
-                    } else {
-                        $status = $status && unlink($path);
-                    }
-                }
-            }
-
-            $status = $status && rmdir($directory);
+        if (!file_exists($directory)) {
+            return true;
         }
 
-        return $status;
+        return $this->deleteDirectoryItems($directory) && rmdir($directory);
+    }
+
+    /**
+     * Deletes every item yielded by the directory iterator.
+     *
+     * @param string $directory The directory to iterate.
+     * @return bool True when every deletion succeeded.
+     */
+    protected function deleteDirectoryItems(string $directory): bool
+    {
+        $items = array_filter(
+            iterator_to_array($this->createDeleteIterator($directory), false),
+            static fn (mixed $item): bool => $item instanceof \SplFileInfo
+        );
+
+        return array_reduce(
+            $items,
+            fn (bool $status, \SplFileInfo $item): bool => $status && $this->deleteDirectoryItem($item),
+            true
+        );
+    }
+
+    /**
+     * Creates the iterator used to delete a directory recursively.
+     *
+     * @param string $directory The directory to iterate.
+     * @return iterable<int, mixed>
+     */
+    protected function createDeleteIterator(string $directory): iterable
+    {
+        return new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator(
+                $directory,
+                FilesystemIterator::SKIP_DOTS | FilesystemIterator::UNIX_PATHS
+            ),
+            RecursiveIteratorIterator::CHILD_FIRST
+        );
+    }
+
+    /**
+     * Deletes a single directory item.
+     *
+     * @param \SplFileInfo $item The item to delete.
+     * @return bool True when the item was deleted.
+     */
+    protected function deleteDirectoryItem(\SplFileInfo $item): bool
+    {
+        $path = $item->getPathname();
+
+        return $item->isDir() ? rmdir($path) : unlink($path);
     }
 }

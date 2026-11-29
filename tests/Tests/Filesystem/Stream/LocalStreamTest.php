@@ -317,4 +317,75 @@ final class LocalStreamTest extends TestCase
         $this->assertSame(3, $stream->tell());
         $stream->close();
     }
+
+    public function testThrowsWhenFopenWarningBecomesExceptionOutsideTestingEnv(): void
+    {
+        $original = \getenv('APP_ENV');
+        \putenv('APP_ENV=production');
+
+        try {
+            $stream = new Local('/nonexistent/path/file.txt');
+
+            $this->expectException(RuntimeException::class);
+            $stream->open(new StreamMode('r'));
+        } finally {
+            $original === false
+                ? \putenv('APP_ENV')
+                : \putenv('APP_ENV=' . $original);
+        }
+    }
+
+    public function testCloseReturnsFalseWhenFcloseFails(): void
+    {
+        $handle = \opendir($this->tmpDir);
+        $property = new \ReflectionProperty(Local::class, 'fileHandle');
+        $stream = new Local($this->tmpFile);
+        $property->setValue($stream, $handle);
+
+        \set_error_handler(static fn (): bool => true);
+        try {
+            $this->assertFalse($stream->close());
+        } finally {
+            \restore_error_handler();
+            if (\is_resource($handle)) {
+                \closedir($handle);
+            }
+        }
+    }
+
+    public function testOpensAnExistingFileOutsideTestingEnv(): void
+    {
+        file_put_contents($this->tmpFile, 'hello');
+        $original = \getenv('APP_ENV');
+        \putenv('APP_ENV=production');
+
+        try {
+            $stream = new Local($this->tmpFile);
+            $this->assertTrue($stream->open(new StreamMode('r')));
+            $stream->close();
+        } finally {
+            $original === false
+                ? \putenv('APP_ENV')
+                : \putenv('APP_ENV=' . $original);
+        }
+    }
+
+    public function testThrowsOutsideTestingEnvWhenFopenFailsWithoutWarning(): void
+    {
+        $original = \getenv('APP_ENV');
+        $reporting = \error_reporting(0);
+        \putenv('APP_ENV=production');
+
+        try {
+            $stream = new Local('/nonexistent/path/file.txt');
+
+            $this->expectException(RuntimeException::class);
+            $stream->open(new StreamMode('r'));
+        } finally {
+            $original === false
+                ? \putenv('APP_ENV')
+                : \putenv('APP_ENV=' . $original);
+            \error_reporting($reporting);
+        }
+    }
 }

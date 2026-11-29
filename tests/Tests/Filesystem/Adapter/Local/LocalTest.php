@@ -200,4 +200,169 @@ final class LocalTest extends TestCase
         $this->assertTrue($stream->open(new StreamMode('r')));
         $this->assertSame('content', $stream->read(7));
     }
+
+    public function testResolvesSymlinkedDirectory(): void
+    {
+        $target = $this->dir . '/target';
+        mkdir($target);
+        $link = $this->dir . '/link';
+        symlink($target, $link);
+
+        $adapter = new Local($link);
+        $adapter->write('test.txt', 'content');
+        $this->assertSame('content', $adapter->read('test.txt'));
+        $this->assertFileExists($target . '/test.txt');
+        unlink($link);
+    }
+
+    public function testThrowsWhenMimeTypeCannotBeDetermined(): void
+    {
+        $adapter = new Local($this->dir, true);
+        set_error_handler(static fn(): bool => true);
+        try {
+            $adapter->mimeType('missing.txt');
+            $this->fail('Expected RuntimeException was not thrown.');
+        } catch (RuntimeException) {
+            $this->addToAssertionCount(1);
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    public function testThrowsWhenPathIsOutOfBounds(): void
+    {
+        $adapter = new Local($this->dir, true);
+
+        $this->expectException(\OutOfBoundsException::class);
+        $adapter->read('../outside.txt');
+    }
+
+    public function testThrowsWhenDirectoryCannotBeCreated(): void
+    {
+        $adapter = new Local($this->dir, true);
+        file_put_contents($this->dir . '/blocker', 'x');
+
+        $this->expectException(RuntimeException::class);
+        $adapter->write('blocker/child.txt', 'content');
+    }
+
+    public function testDeletesNestedDirectoriesRecursively(): void
+    {
+        $adapter = new Local($this->dir, true);
+        $adapter->write('subdir/nested/file.txt', 'content');
+
+        $this->assertTrue($adapter->delete('subdir'));
+        $this->assertFalse($adapter->isDirectory('subdir'));
+    }
+
+    public function testKeepsSymlinkPathWhenRealpathFails(): void
+    {
+        $link = $this->dir . '/broken';
+        symlink($this->dir . '/missing-target', $link);
+
+        $adapter = new Local($link);
+        $property = new \ReflectionProperty(Local::class, 'directory');
+        $this->assertSame($link, $property->getValue($adapter));
+
+        unlink($link);
+    }
+
+    public function testKeysFallsBackToEmptyIteratorOnFailure(): void
+    {
+        $adapter = new class ($this->dir . '/missing-dir') extends Local {
+            protected function ensureDirectoryExists(string $directory, bool $create = false): void
+            {
+            }
+        };
+
+        $this->assertSame([], $adapter->keys());
+    }
+
+    public function testKeysIgnoresNonSplFileInfoItems(): void
+    {
+        $path = $this->dir . '/file.txt';
+        \file_put_contents($path, 'content');
+
+        $adapter = new class ($this->dir, true, $path) extends Local {
+            public function __construct(string $directory, bool $create, private string $path)
+            {
+                parent::__construct($directory, $create);
+            }
+
+            protected function createKeyIterator(): iterable
+            {
+                return new \ArrayIterator(['ignored', new \SplFileInfo($this->path)]);
+            }
+        };
+
+        $this->assertSame(['file.txt'], $adapter->keys());
+    }
+
+    public function testListsKeysInEmptyDirectory(): void
+    {
+        $adapter = new Local($this->dir, true);
+
+        $this->assertSame([], $adapter->keys());
+    }
+
+    public function testDeleteDirectoryReturnsTrueWhenMissing(): void
+    {
+        $adapter = new Local($this->dir, true);
+        $method  = new \ReflectionMethod(Local::class, 'deleteDirectory');
+
+        $this->assertTrue($method->invoke($adapter, $this->dir . '/missing'));
+    }
+
+    public function testDeleteDirectoryItemsIgnoresNonSplFileInfoAndStopsOnFailure(): void
+    {
+        $adapter = new class ($this->dir, true) extends Local {
+            /** @var array<int, string> */
+            public array $deleted = [];
+
+            protected function createDeleteIterator(string $directory): iterable
+            {
+                return new \ArrayIterator([
+                    new \stdClass(),
+                    new \SplFileInfo($directory . '/first.txt'),
+                    new \SplFileInfo($directory . '/second.txt'),
+                ]);
+            }
+
+            protected function deleteDirectoryItem(\SplFileInfo $item): bool
+            {
+                $this->deleted[] = $item->getFilename();
+
+                return false;
+            }
+        };
+
+        $method = new \ReflectionMethod(Local::class, 'deleteDirectoryItems');
+
+        $this->assertFalse($method->invoke($adapter, $this->dir));
+        $this->assertSame(['first.txt'], $adapter->deleted);
+    }
+
+    public function testDeleteDirectoryReturnsFalseWhenFinalRmdirFails(): void
+    {
+        $target = $this->dir . '/target';
+        mkdir($target);
+        \file_put_contents($target . '/left.txt', 'x');
+
+        $adapter = new class ($this->dir, true) extends Local {
+            protected function deleteDirectoryItems(string $directory): bool
+            {
+                return true;
+            }
+        };
+        $method = new \ReflectionMethod(Local::class, 'deleteDirectory');
+
+        \set_error_handler(static fn (): bool => true);
+        try {
+            $result = $method->invoke($adapter, $target);
+        } finally {
+            \restore_error_handler();
+        }
+
+        $this->assertFalse($result);
+    }
 }

@@ -233,11 +233,7 @@ abstract class AbstractAmazonS3 implements
 
         $mimeType = $fileInfo->buffer($content);
 
-        if (false === $mimeType) {
-            throw new RuntimeException('Could not determine the content type.');
-        }
-
-        return $mimeType;
+        return false === $mimeType ? throw new RuntimeException('Could not determine the content type.') : $mimeType;
     }
 
     /**

@@ -25,9 +25,12 @@ use Omega\Filesystem\File;
 use Omega\Filesystem\Filesystem;
 use Omega\Filesystem\Util\Path;
 
+use function array_filter;
 use function array_key_exists;
 use function array_keys;
 use function array_merge;
+use function array_values;
+use function array_walk;
 use function basename;
 use function count;
 use function extension_loaded;
@@ -49,8 +52,10 @@ use function ftp_ssl_connect;
 use function ftp_fput;
 use function function_exists;
 use function fwrite;
+use function in_array;
 use function is_string;
 use function ltrim;
+use function preg_grep;
 use function preg_match;
 use function preg_quote;
 use function preg_replace;
@@ -75,6 +80,10 @@ use function trim;
  * This adapter supports features such as passive mode, SSL connections, and UTF-8
  * encoding. It allows for creating directories on the remote server if needed and
  * handles the necessary configuration parameters for establishing the FTP connection.
+ *
+ * @phpstan-type FileData array{name: string, path: string, time: int|false, size: int}
+ * @phpstan-type ParsedItem array{perms: string, num: string, size: string, time: int|false, name: string}
+ * @phpstan-type KeyBag array{keys: array<string>, dirs: array<string>}
  *
  * @category    Omega
  * @package     Filesystem
@@ -178,7 +187,7 @@ class Ftp implements
     /**
      * Stores the file metadata.
      *
-     * @var array<string, array{name: string, path: string, time: int|false, size: int}>
+     * @var array<string, FileData>
      */
     protected array $fileData = [];
 
@@ -198,7 +207,7 @@ class Ftp implements
      */
     public function __construct(array $config)
     {
-        if (!extension_loaded('ftp')) {
+        if (!$this->isFtpExtensionLoaded()) {
             throw new RuntimeException(
                 'Unable to use Omega\Filesystem\Adapter\Ftp as the FTP extension is not available.'
             );
@@ -215,6 +224,16 @@ class Ftp implements
         $this->timeout   = $config['timeout']   ?? 90;
         $this->utf8      = $config['utf8']      ?? false;
         $this->directory = $config['directory'] ?? '/';
+    }
+
+    /**
+     * Checks whether the FTP extension is available.
+     *
+     * @return bool True when the FTP extension is loaded.
+     */
+    protected function isFtpExtensionLoaded(): bool
+    {
+        return extension_loaded('ftp');
     }
 
     /**
@@ -305,13 +324,20 @@ class Ftp implements
         }
 
         $pattern = '{(?<!->) ' . preg_quote(basename($file)) . '( -> |$)}m';
-        foreach ($lines as $line) {
-            if (preg_match($pattern, $line)) {
-                return true;
-            }
-        }
 
-        return false;
+        return $this->containsMatchingLine($lines, $pattern);
+    }
+
+    /**
+     * Checks whether any listing line matches the given pattern.
+     *
+     * @param array<int, string> $lines   The listing lines.
+     * @param string             $pattern The pattern to match.
+     * @return bool True when at least one line matches.
+     */
+    protected function containsMatchingLine(array $lines, string $pattern): bool
+    {
+        return (bool) preg_grep($pattern, $lines);
     }
 
     /**
@@ -333,7 +359,9 @@ class Ftp implements
     {
         $this->ensureDirectoryExists($this->directory, $this->create);
 
-        if (!preg_match('/(.*?)[^\/]*$/', $prefix, $match)) {
+        $match = $this->matchPrefix($prefix);
+
+        if (null === $match) {
             return ['keys' => [], 'dirs' => []];
         }
 
@@ -345,21 +373,38 @@ class Ftp implements
             return $keys;
         }
 
-        $filteredKeys = ['keys' => [], 'dirs' => []];
+        return [
+            'keys' => $this->filterKeysByPrefix($keys['keys'], $prefix),
+            'dirs' => $this->filterKeysByPrefix($keys['dirs'], $prefix),
+        ];
+    }
 
-        foreach ($keys['keys'] as $key) {
-            if (str_starts_with($key, $prefix)) {
-                $filteredKeys['keys'][] = $key;
-            }
-        }
+    /**
+     * Matches the directory part of a key prefix.
+     *
+     * @param string $prefix The prefix to match.
+     * @return array<int, string>|null The matches or null on failure.
+     */
+    protected function matchPrefix(string $prefix): ?array
+    {
+        return preg_match('/(.*?)[^\/]*$/', $prefix, $match) ? $match : null;
+    }
 
-        foreach ($keys['dirs'] as $key) {
-            if (str_starts_with($key, $prefix)) {
-                $filteredKeys['dirs'][] = $key;
-            }
-        }
-
-        return $filteredKeys;
+    /**
+     * Filters a list of keys by prefix.
+     *
+     * @param array<string> $keys   The keys to filter.
+     * @param string        $prefix The prefix to match.
+     * @return array<string> The matching keys.
+     */
+    protected function filterKeysByPrefix(array $keys, string $prefix): array
+    {
+        return array_values(
+            array_filter(
+                $keys,
+                static fn (string $key): bool => str_starts_with($key, $prefix)
+            )
+        );
     }
 
     /**
@@ -409,43 +454,26 @@ class Ftp implements
      * Lists the contents of the specified directory.
      *
      * @param string $directory The directory to list. If empty, uses the default directory.
-     * @return array{keys: array<string>, dirs: array<string>}
-     *     An array containing 'keys' (file paths) and 'dirs' (subdirectory paths).
+     * @return KeyBag An array containing 'keys' (file paths) and 'dirs' (subdirectory paths).
      * @throws RuntimeException if the directory does not exist and cannot be created.
      */
     public function listDirectory(string $directory = ''): array
     {
         $this->ensureDirectoryExists($this->directory, $this->create);
 
-        $directory = preg_replace('/^[\/]*([^\/].*)$/', '/$1', $directory);
-
-        if (!is_string($directory)) {
-            $directory = '';
-        }
+        $directory = $this->normalizeDirectory($directory);
 
         $items = $this->parseRawlist(
             ftp_rawlist($this->getConnection(), '-al ' . $this->directory . $directory) ?: []
         );
 
+        /** @var array<string, FileData> $fileData */
         $fileData = [];
-        $dirs     = [];
+        /** @var array<int, string> $dirs */
+        $dirs = [];
+
         foreach ($items as $itemData) {
-            if ('..' === $itemData['name'] || '.' === $itemData['name']) {
-                continue;
-            }
-
-            $item = [
-                'name' => $itemData['name'],
-                'path' => trim(($directory ? $directory . '/' : '') . $itemData['name'], '/'),
-                'time' => $itemData['time'],
-                'size' => (int) $itemData['size'],
-            ];
-
-            if (str_starts_with($itemData['perms'], '-')) {
-                $fileData[$item['path']] = $item;
-            } elseif (str_starts_with($itemData['perms'], 'd')) {
-                $dirs[] = $item['path'];
-            }
+            [$fileData, $dirs] = $this->appendDirectoryItem($itemData, $directory, $fileData, $dirs);
         }
 
         $this->fileData = array_merge($fileData, $this->fileData);
@@ -454,6 +482,53 @@ class Ftp implements
             'keys' => array_keys($fileData),
             'dirs' => $dirs,
         ];
+    }
+
+    /**
+     * Normalizes a directory path for a raw listing request.
+     *
+     * @param string $directory The directory to normalize.
+     * @return string The normalized directory.
+     */
+    protected function normalizeDirectory(string $directory): string
+    {
+        return preg_replace('/^[\/]*([^\/].*)$/', '/$1', $directory) ?? '';
+    }
+
+    /**
+     * Adds one parsed listing item to the collected files and directories.
+     *
+     * @param ParsedItem $itemData The parsed item.
+     * @param string     $directory The listed directory.
+     * @param array<string, FileData> $fileData The collected files.
+     * @param array<int, string> $dirs The collected directories.
+     * @return array{0: array<string, FileData>, 1: array<int, string>} The updated collections.
+     */
+    protected function appendDirectoryItem(
+        array $itemData,
+        string $directory,
+        array $fileData,
+        array $dirs
+    ): array {
+        if (in_array($itemData['name'], ['..', '.'], true)) {
+            return [$fileData, $dirs];
+        }
+
+        $path = trim(($directory ? $directory . '/' : '') . $itemData['name'], '/');
+        $item = [
+            'name' => $itemData['name'],
+            'path' => $path,
+            'time' => $itemData['time'],
+            'size' => (int) $itemData['size'],
+        ];
+
+        if (str_starts_with($itemData['perms'], '-')) {
+            $fileData[$path] = $item;
+        } elseif (str_starts_with($itemData['perms'], 'd')) {
+            $dirs[] = $path;
+        }
+
+        return [$fileData, $dirs];
     }
 
     /**
@@ -578,118 +653,284 @@ class Ftp implements
      *
      * @param string $directory The directory to fetch keys from.
      * @param bool   $onlyKeys  Whether to return only file keys.
-     * @return array{keys: array<string>, dirs: array<string>}
-     *     An array containing 'keys' (file paths) and 'dirs' (subdirectory paths).
+     * @return KeyBag An array containing 'keys' (file paths) and 'dirs' (subdirectory paths).
      */
     private function fetchKeys(string $directory = '', bool $onlyKeys = true): array
     {
-        $directory = preg_replace('/^[\/]*([^\/].*)$/', '/$1', $directory);
+        $directory = $this->normalizeDirectory($directory);
 
-        if (!is_string($directory)) {
-            $directory = '';
-        }
-
-        $lines = ftp_rawlist($this->getConnection(), '-alR ' . $this->directory . $directory);
+        $lines = $this->fetchRawList($directory);
 
         if (false === $lines) {
             return ['keys' => [], 'dirs' => []];
         }
 
+        [$keys, $directories] = $this->collectKeys($lines, $directory, $onlyKeys);
+
+        return $this->appendNestedKeys($keys, $directories, $onlyKeys);
+    }
+
+    /**
+     * Requests the recursive raw listing of a directory.
+     *
+     * @param string $directory The directory to list.
+     * @return array<int, string>|false The listing lines or false on failure.
+     */
+    protected function fetchRawList(string $directory): array|false
+    {
+        return ftp_rawlist($this->getConnection(), '-alR ' . $this->directory . $directory);
+    }
+
+    /**
+     * Collects keys and discovered directories from raw listing lines.
+     *
+     * @param array<int, string> $lines     The raw listing lines.
+     * @param string             $directory The current directory.
+     * @param bool               $onlyKeys  Whether to merge directories into keys.
+     * @return array{0: KeyBag, 1: array<string, bool>} The collected keys and nested directories.
+     */
+    private function collectKeys(array $lines, string $directory, bool $onlyKeys): array
+    {
         $regexDir  = '/' . preg_quote($this->directory . $directory, '/') . '\/?(.+):$/u';
         $regexItem = '/^(?:([d\-\d])\S+)\s+\S+(?:(?:\s+\S+){5})?\s+(\S+)\s+(.+?)$/';
 
-        $prevLine    = null;
+        /** @var string|null $prevLine */
+        $prevLine = null;
+        /** @var array<string, bool> $directories */
         $directories = [];
-        $keys        = ['keys' => [], 'dirs' => []];
+        /** @var KeyBag $keys */
+        $keys = ['keys' => [], 'dirs' => []];
 
-        foreach ($lines as $line) {
-            if ('' === $prevLine && preg_match($regexDir, $line, $match)) {
-                $directory = $match[1];
-                unset($directories[$directory]);
-                if ($onlyKeys) {
-                    $keys = [
-                        'keys' => array_merge($keys['keys'], $keys['dirs']),
-                        'dirs' => [],
-                    ];
-                }
-            } elseif (preg_match($regexItem, $line, $tokens)) {
-                $name = $tokens[3];
-
-                if ('.' === $name || '..' === $name) {
-                    continue;
-                }
-
-                $path = ltrim($directory . '/' . $name, '/');
-
-                if ('d' === $tokens[1] || '<dir>' === $tokens[2]) {
-                    $keys['dirs'][]     = $path;
-                    $directories[$path] = true;
-                } else {
-                    $keys['keys'][] = $path;
-                }
+        array_walk(
+            $lines,
+            function (string $line) use (
+                &$directory,
+                &$prevLine,
+                &$keys,
+                &$directories,
+                $regexDir,
+                $regexItem,
+                $onlyKeys
+            ): void {
+                [$directory, $keys, $directories] = $this->appendFetchedLine(
+                    $line,
+                    $directory,
+                    $prevLine,
+                    $regexDir,
+                    $regexItem,
+                    $onlyKeys,
+                    $keys,
+                    $directories
+                );
             }
-            $prevLine = $line;
-        }
+        );
 
         if ($onlyKeys) {
-            $keys = [
-                'keys' => array_merge($keys['keys'], $keys['dirs']),
-                'dirs' => [],
-            ];
+            $keys = $this->mergeDirectoryKeys($keys);
         }
 
+        return [$keys, $directories];
+    }
+
+    /**
+     * Merges collected directories into the key list.
+     *
+     * @param KeyBag $keys The collected keys.
+     * @return KeyBag The merged keys.
+     */
+    private function mergeDirectoryKeys(array $keys): array
+    {
+        return [
+            'keys' => array_merge($keys['keys'], $keys['dirs']),
+            'dirs' => [],
+        ];
+    }
+
+    /**
+     * Appends keys from nested directories.
+     *
+     * @param KeyBag $keys The collected keys.
+     * @param array<string, bool> $directories The nested directories.
+     * @param bool $onlyKeys Whether to merge directories into keys.
+     * @return KeyBag The updated keys.
+     */
+    private function appendNestedKeys(array $keys, array $directories, bool $onlyKeys): array
+    {
         foreach (array_keys($directories) as $directory) {
             $nested = $this->fetchKeys($directory, $onlyKeys);
-
-            $keys['keys'] = array_merge($keys['keys'], $nested['keys']);
-            $keys['dirs'] = array_merge($keys['dirs'], $nested['dirs']);
+            $keys   = $this->mergeNestedKeys($keys, $nested);
         }
 
         return $keys;
     }
 
     /**
+     * Merges nested keys into the collected keys.
+     *
+     * @param KeyBag $keys The collected keys.
+     * @param KeyBag $nested The nested keys.
+     * @return KeyBag The merged keys.
+     */
+    private function mergeNestedKeys(array $keys, array $nested): array
+    {
+        $keys['keys'] = array_merge($keys['keys'], $nested['keys']);
+        $keys['dirs'] = array_merge($keys['dirs'], $nested['dirs']);
+
+        return $keys;
+    }
+
+    /**
+     * Checks whether a listing line starts a new directory section.
+     *
+     * @param string|null $prevLine The previous listing line.
+     * @param string $line The current listing line.
+     * @param string $regexDir The directory header pattern.
+     * @param array<string>|null $match The regex matches.
+     * @return bool True when the line is a directory header.
+     */
+    protected function isDirectoryHeader(?string $prevLine, string $line, string $regexDir, ?array &$match): bool
+    {
+        if ('' !== $prevLine) {
+            return false;
+        }
+
+        return 1 === preg_match($regexDir, $line, $match);
+    }
+
+    /**
+     * Processes one line of a recursive raw listing.
+     *
+     * @param string $line The listing line.
+     * @param string $directory The current directory.
+     * @param string|null $prevLine The previous listing line.
+     * @param string $regexDir The directory header pattern.
+     * @param string $regexItem The item pattern.
+     * @param bool $onlyKeys Whether to merge directories into keys.
+     * @param KeyBag $keys The collected keys.
+     * @param array<string, bool> $directories The discovered directories.
+     * @return array{0: string, 1: KeyBag, 2: array<string, bool>} The updated state.
+     */
+    protected function appendFetchedLine(
+        string $line,
+        string $directory,
+        ?string &$prevLine,
+        string $regexDir,
+        string $regexItem,
+        bool $onlyKeys,
+        array $keys,
+        array $directories
+    ): array {
+        $match = null;
+
+        if ($this->isDirectoryHeader($prevLine, $line, $regexDir, $match)) {
+            $prevLine = $line;
+            $matchedDirectory = $match[1] ?? null;
+            $directory = is_string($matchedDirectory) ? $matchedDirectory : $directory;
+            unset($directories[$directory]);
+
+            if ($onlyKeys) {
+                $keys = $this->mergeDirectoryKeys($keys);
+            }
+
+            return [$directory, $keys, $directories];
+        }
+
+        if (preg_match($regexItem, $line, $tokens)) {
+            $name = $tokens[3];
+
+            if ('.' === $name || '..' === $name) {
+                return [$directory, $keys, $directories];
+            }
+
+            $prevLine = $line;
+            $path     = ltrim($directory . '/' . $name, '/');
+
+            if ('d' === $tokens[1] || '<dir>' === $tokens[2]) {
+                $keys['dirs'][]     = $path;
+                $directories[$path] = true;
+            } else {
+                $keys['keys'][] = $path;
+            }
+
+            return [$directory, $keys, $directories];
+        }
+
+        $prevLine = $line;
+
+        return [$directory, $keys, $directories];
+    }
+
+    /**
      * Parses the raw listing of files and directories from the FTP server.
      *
      * @param array<int, string> $rawlist The raw list of files and directories.
-     * @return array<int, array{perms: string, num: string, size: string,
-     *     time: int|false, name: string}>
-     *     An array of parsed file and directory information.
+     * @return array<int, ParsedItem> An array of parsed file and directory information.
      */
     private function parseRawlist(array $rawlist): array
     {
         $parsed = [];
+
         foreach ($rawlist as $line) {
-            $infos = preg_split("/[\s]+/", $line, 9);
-
-            if (false === $infos) {
-                continue;
-            }
-
-            if ($this->isLinuxListing($infos)) {
-                $infos[7] = (strrpos($infos[7], ':') != 2) ? ($infos[7] . ' 00:00') : (date('Y') . ' ' . $infos[7]);
-                if ('total' !== $infos[0]) {
-                    $parsed[] = [
-                        'perms' => $infos[0],
-                        'num'   => $infos[1],
-                        'size'  => $infos[4],
-                        'time'  => strtotime($infos[5] . ' ' . $infos[6] . '. ' . $infos[7]),
-                        'name'  => $infos[8],
-                    ];
-                }
-            } elseif (count($infos) >= 4) {
-                $isDir    = '<dir>' === $infos[2];
-                $parsed[] = [
-                    'perms' => $isDir ? 'd' : '-',
-                    'num'   => '',
-                    'size'  => $isDir ? '' : $infos[2],
-                    'time'  => strtotime($infos[0] . ' ' . $infos[1]),
-                    'name'  => $infos[3],
-                ];
-            }
+            $parsed = $this->appendParsedLine($parsed, $line);
         }
 
         return $parsed;
+    }
+
+    /**
+     * Parses one raw listing line into a collected item.
+     *
+     * @param array<int, ParsedItem> $parsed The collected items.
+     * @param string $line The raw listing line.
+     * @return array<int, ParsedItem> The updated items.
+     */
+    protected function appendParsedLine(array $parsed, string $line): array
+    {
+        $infos = $this->splitRawLine($line);
+
+        if (false === $infos) {
+            return $parsed;
+        }
+
+        if ($this->isLinuxListing($infos)) {
+            $infos[7] = (strrpos($infos[7], ':') != 2) ? ($infos[7] . ' 00:00') : (date('Y') . ' ' . $infos[7]);
+
+            if ('total' !== $infos[0]) {
+                $parsed[] = [
+                    'perms' => $infos[0],
+                    'num'   => $infos[1],
+                    'size'  => $infos[4],
+                    'time'  => strtotime($infos[5] . ' ' . $infos[6] . '. ' . $infos[7]),
+                    'name'  => $infos[8],
+                ];
+            }
+
+            return $parsed;
+        }
+
+        if (count($infos) >= 4) {
+            $isDir    = '<dir>' === $infos[2];
+            $parsed[] = [
+                'perms' => $isDir ? 'd' : '-',
+                'num'   => '',
+                'size'  => $isDir ? '' : $infos[2],
+                'time'  => strtotime($infos[0] . ' ' . $infos[1]),
+                'name'  => $infos[3],
+            ];
+        }
+
+        return $parsed;
+    }
+
+    /**
+     * Splits a raw listing line into its fields.
+     *
+     * @param string $line The raw listing line.
+     * @return array<int, string>|false The fields or false on failure.
+     */
+    protected function splitRawLine(string $line): array|false
+    {
+        return preg_split("/[\s]+/", $line, 9);
     }
 
     /**
@@ -727,6 +968,23 @@ class Ftp implements
      */
     private function getConnection(): Connection
     {
+        $this->prepareConnection();
+
+        if (!$this->connection instanceof Connection) {
+            throw new RuntimeException('Unable to establish FTP connection.');
+        }
+
+        return $this->connection;
+    }
+
+    /**
+     * Establishes the connection when the adapter is not connected yet.
+     *
+     * @return void
+     * @throws RuntimeException if the connection cannot be established.
+     */
+    protected function prepareConnection(): void
+    {
         if (!$this->isConnected()) {
             try {
                 $this->connect();
@@ -737,12 +995,6 @@ class Ftp implements
                 );
             }
         }
-
-        if (!$this->connection instanceof Connection) {
-            throw new RuntimeException('Unable to establish FTP connection.');
-        }
-
-        return $this->connection;
     }
 
     /**
@@ -753,7 +1005,7 @@ class Ftp implements
      */
     private function connect(): void
     {
-        if ($this->ssl && !function_exists('ftp_ssl_connect')) {
+        if ($this->ssl && !$this->hasSslSupport()) {
             throw new RuntimeException(
                 'This server has no SSL-FTP available.'
             );
@@ -802,6 +1054,16 @@ class Ftp implements
                 throw new RuntimeException(sprintf('Could not change directory to %s.', $this->directory));
             }
         }
+    }
+
+    /**
+     * Checks whether SSL-FTP support is available.
+     *
+     * @return bool True when ftp_ssl_connect() exists.
+     */
+    protected function hasSslSupport(): bool
+    {
+        return function_exists('ftp_ssl_connect');
     }
 
     /**

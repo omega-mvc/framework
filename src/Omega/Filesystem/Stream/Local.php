@@ -90,7 +90,6 @@ class Local implements StreamInterface
             @mkdir($baseDirPath, $this->mkdirMode, true);
         }
 
-        $handlerSet = false;
         if ('testing' !== getenv('APP_ENV')) {
             set_error_handler(
                 static function (int $severity, string $message): never {
@@ -98,18 +97,32 @@ class Local implements StreamInterface
                 },
                 E_WARNING
             );
-            $handlerSet = true;
+
+            $errorHandlerGuard = new class {
+                public function __destruct()
+                {
+                    \restore_error_handler();
+                }
+            };
         }
         try {
             $fileHandle = fopen($this->path, $mode->getMode());
         } catch (Exception) {
             $fileHandle = false;
-        } finally {
-            if ($handlerSet) {
-                restore_error_handler();
-            }
         }
 
+        /** @var resource $fileHandle */
+        $fileHandle = $this->requireFileHandle($fileHandle);
+
+        $this->mode       = $mode;
+        $this->fileHandle = $fileHandle;
+
+        return true;
+    }
+
+    /** @return resource */
+    private function requireFileHandle(mixed $fileHandle): mixed
+    {
         if (false === $fileHandle) {
             throw new RuntimeException(
                 sprintf(
@@ -119,10 +132,9 @@ class Local implements StreamInterface
             );
         }
 
-        $this->mode       = $mode;
-        $this->fileHandle = $fileHandle;
+        /** @var resource $fileHandle */
 
-        return true;
+        return $fileHandle;
     }
 
     /**

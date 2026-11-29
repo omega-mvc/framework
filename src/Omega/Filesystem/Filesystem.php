@@ -244,8 +244,14 @@ class Filesystem implements FilesystemInterface
         $dirs = [];
         $keys = [];
 
-        foreach ($this->keys() as $key) {
-            if (empty($prefix) || str_starts_with($key, $prefix)) {
+        $allKeys = array_values($this->keys());
+        $count = count($allKeys);
+
+        for ($i = 0; $i < $count; $i++) {
+            $key = $allKeys[$i];
+            // str_starts_with($key, '') e' sempre true: nessuno short-circuit
+            // e nessun path CFG non raggiungibile.
+            if (str_starts_with($key, $prefix)) {
                 if ($this->adapter->isDirectory($key)) {
                     $dirs[] = $key;
                 } else {

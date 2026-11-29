@@ -119,4 +119,19 @@ final class InMemoryTest extends TestCase
         $this->adapter->setFile('empty.txt');
         $this->assertSame('', $this->adapter->read('empty.txt'));
     }
+
+    public function testThrowsWhenMimeTypeCannotBeDetermined(): void
+    {
+        $adapter = new class extends InMemory {
+            protected function detectMimeType(string $content): string|false
+            {
+                return false;
+            }
+        };
+        $adapter->setFile('file.txt', 'content');
+
+        $this->expectException(\LogicException::class);
+
+        $adapter->mimeType('file.txt');
+    }
 }

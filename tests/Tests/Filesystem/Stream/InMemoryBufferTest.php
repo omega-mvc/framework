@@ -283,4 +283,32 @@ final class InMemoryBufferTest extends TestCase
         $buffer->close();
         $this->assertSame('first', $this->adapter->read('appended.txt'));
     }
+
+    public function testWritePadsWhenWritingBeyondEndOfEmptyContent(): void
+    {
+        $buffer = new InMemoryBuffer($this->fs, 'padded.txt');
+        $buffer->open(new StreamMode('w'));
+        $buffer->seek(5);
+        $buffer->write('X');
+        $buffer->close();
+
+        $this->assertSame('     X', $this->adapter->read('padded.txt'));
+    }
+
+    public function testFlushReturnsFalseWhenWritingContentFails(): void
+    {
+        $adapter = new class (['test.txt' => 'Hello World']) extends InMemory {
+            public function write(string $key, string $content, ?array $metadata = null): int|false
+            {
+                throw new \RuntimeException('write failed');
+            }
+        };
+        $fs = new Filesystem($adapter);
+
+        $buffer = new InMemoryBuffer($fs, 'test.txt');
+        $buffer->open(new StreamMode('a'));
+        $buffer->write('!');
+
+        $this->assertFalse($buffer->flush());
+    }
 }

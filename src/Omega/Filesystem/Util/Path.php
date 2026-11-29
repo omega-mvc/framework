@@ -16,11 +16,12 @@ declare(strict_types=1);
 namespace Omega\Filesystem\Util;
 
 use function array_pop;
+use function array_reduce;
 use function count;
 use function dirname;
-use function explode;
 use function implode;
 use function preg_match;
+use function preg_split;
 use function strlen;
 use function str_replace;
 use function strtolower;
@@ -61,24 +62,30 @@ class Path
         $prefix = static::getAbsolutePrefix($path);
         $relativePath = substr($path, strlen($prefix));
 
-        $parts = explode('/', $relativePath);
-        $tokens = [];
-
-        foreach ($parts as $part) {
-            if ('' === $part || '.' === $part) {
-                continue;
-            }
-
-            if ('..' === $part) {
-                if (count($tokens) > 0) {
-                    array_pop($tokens);
+        $parts = preg_split('#/+#', $relativePath, -1, PREG_SPLIT_NO_EMPTY);
+        $parts = false === $parts ? [] : $parts;
+        /** @var array<string> $tokens */
+        $tokens = array_reduce(
+            $parts,
+            static function (array $tokens, string $part): array {
+                if ('.' === $part) {
+                    return $tokens;
                 }
 
-                continue;
-            }
+                if ('..' === $part) {
+                    if (count($tokens) > 0) {
+                        array_pop($tokens);
+                    }
 
-            $tokens[] = $part;
-        }
+                    return $tokens;
+                }
+
+                $tokens[] = $part;
+
+                return $tokens;
+            },
+            []
+        );
 
         return $prefix . implode('/', $tokens);
     }

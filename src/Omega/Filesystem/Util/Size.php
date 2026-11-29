@@ -46,6 +46,16 @@ use function strlen;
 class Size
 {
     /**
+     * Indicates whether the mbstring extension is loaded.
+     *
+     * @return bool TRUE when mbstring is available, FALSE otherwise.
+     */
+    protected static function hasMbString(): bool
+    {
+        return extension_loaded('mbstring');
+    }
+
+    /**
      * Returns the size in bytes of the given content.
      *
      * This method calculates the byte size of a string. If the `mbstring`
@@ -58,7 +68,7 @@ class Size
      */
     public static function fromContent(string $content): int
     {
-        if (!extension_loaded('mbstring')) {
+        if (!static::hasMbString()) {
             return strlen($content);
         }
 

@@ -23,6 +23,7 @@ use Omega\Filesystem\Util\Size;
 use function array_keys;
 use function array_key_exists;
 use function array_merge;
+use function array_walk;
 use function clearstatcache;
 use function is_array;
 use function sprintf;
@@ -85,18 +86,22 @@ class InMemory implements
     public function setFiles(array $files): void
     {
         $this->files = [];
-        foreach ($files as $key => $file) {
-            if (!is_array($file)) {
-                $file = ['content' => $file];
+
+        array_walk(
+            $files,
+            function (mixed $file, mixed $key): void {
+                if (!is_array($file)) {
+                    $file = ['content' => $file];
+                }
+
+                $file = array_merge([
+                    'content' => null,
+                    'mtime'   => null,
+                ], $file);
+
+                $this->setFile((string) $key, $file['content'], $file['mtime']);
             }
-
-            $file = array_merge([
-                'content' => null,
-                'mtime'   => null,
-            ], $file);
-
-            $this->setFile($key, $file['content'], $file['mtime']);
-        }
+        );
     }
 
     /**
@@ -204,9 +209,7 @@ class InMemory implements
      */
     public function mimeType(string $key): string
     {
-        $fileInfo = new finfo(FILEINFO_MIME_TYPE);
-
-        $mimeType = $fileInfo->buffer($this->files[$key]['content']);
+        $mimeType = $this->detectMimeType($this->files[$key]['content']);
 
         if (false === $mimeType) {
             throw new \LogicException(
@@ -218,5 +221,16 @@ class InMemory implements
         }
 
         return $mimeType;
+    }
+
+    /**
+     * Detects the MIME type of the given content.
+     *
+     * @param string $content The content to inspect.
+     * @return string|false The detected MIME type or false on failure.
+     */
+    protected function detectMimeType(string $content): string|false
+    {
+        return (new finfo(FILEINFO_MIME_TYPE))->buffer($content);
     }
 }

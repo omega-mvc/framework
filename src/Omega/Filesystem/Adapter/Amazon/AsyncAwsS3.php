@@ -206,6 +206,24 @@ class AsyncAwsS3 extends AbstractAmazonS3
     {
         $this->ensureBucketExists();
 
+        /** @var list<string> $keys */
+        $keys = [];
+        foreach ($this->service->listObjectsV2($this->buildListOptions($prefix))->getContents() as $file) {
+            $this->appendKey($keys, $file);
+        }
+
+        return ['keys' => $keys, 'dirs' => []];
+    }
+
+    /**
+     * Builds the options used to list the objects of the bucket.
+     *
+     * @param string $prefix The prefix to filter the objects.
+     * @return array{Bucket: string, Prefix?: string} The list options.
+     */
+    private function buildListOptions(string $prefix): array
+    {
+        /** @var array{Bucket: string, Prefix?: string} $options */
         $options = ['Bucket' => $this->bucket];
         if ($prefix != '') {
             $options['Prefix'] = $this->computePath($prefix);
@@ -213,16 +231,26 @@ class AsyncAwsS3 extends AbstractAmazonS3
             $options['Prefix'] = $this->options['directory'];
         }
 
-        $keys   = [];
-        $result = $this->service->listObjectsV2($options);
-        foreach ($result->getContents() as $file) {
-            $fileKey = $file->getKey();
-            if (is_string($fileKey)) {
-                $keys[] = $this->computeKey($fileKey);
-            }
+        return $options;
+    }
+
+    /**
+     * Adds the key of a listed object to the result list when it is valid.
+     *
+     * @param list<string> $keys The list of keys to append to.
+     * @param object       $file The listed object.
+     * @return void
+     */
+    private function appendKey(array &$keys, object $file): void
+    {
+        if (!method_exists($file, 'getKey')) {
+            return;
         }
 
-        return ['keys' => $keys, 'dirs' => []];
+        $fileKey = $file->getKey();
+        if (is_string($fileKey)) {
+            $keys[] = $this->computeKey($fileKey);
+        }
     }
 
     /**

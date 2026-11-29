@@ -328,7 +328,14 @@ class StreamWrapper
             $key .= '#' . $parts['fragment'];
         }
 
-        if (empty($domain) || empty($key)) {
+        self::requireValidPath($path, $domain, $key);
+
+        return self::getFilesystemMap()->get((string) $domain)->createStream($key);
+    }
+
+    private static function requireValidPath(string $path, mixed $domain, string $key): void
+    {
+        if (empty($domain)) {
             throw new InvalidArgumentException(
                 sprintf(
                     'The specified path (%s) is invalid.',
@@ -337,7 +344,14 @@ class StreamWrapper
             );
         }
 
-        return self::getFilesystemMap()->get($domain)->createStream($key);
+        if (empty($key)) {
+            throw new InvalidArgumentException(
+                sprintf(
+                    'The specified path (%s) is invalid.',
+                    $path
+                )
+            );
+        }
     }
 
     /**

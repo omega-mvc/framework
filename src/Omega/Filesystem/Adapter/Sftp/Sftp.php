@@ -25,7 +25,10 @@ use Omega\Filesystem\File;
 use Omega\Filesystem\Filesystem;
 use Omega\Filesystem\Util\Path;
 
+use function array_filter;
 use function array_merge;
+use function array_values;
+use function array_walk;
 use function class_exists;
 use function is_array;
 use function is_int;
@@ -91,11 +94,19 @@ class Sftp implements
         protected ?string $directory = null,
         protected bool $create = false
     ) {
-        if (!class_exists(SecLibSFTP::class)) {
+        if (!$this->hasSftpSupport()) {
             throw new LogicException(
                 'You need to install package "phpseclib/phpseclib" to use this adapter'
             );
         }
+    }
+
+    /**
+     * Checks whether the phpseclib SFTP implementation is available.
+     */
+    protected function hasSftpSupport(): bool
+    {
+        return class_exists(SecLibSFTP::class);
     }
 
     /**
@@ -196,11 +207,12 @@ class Sftp implements
      */
     public function listKeys(string $prefix = ''): array
     {
-        if (!preg_match('/(.*?)[^\/]*$/', $prefix, $match)) {
+        $match = $this->matchPrefix($prefix);
+        if (null === $match) {
             return ['keys' => [], 'dirs' => []];
         }
 
-        $directory = rtrim($match[1], '/');
+        $directory = rtrim((string) ($match[1] ?? ''), '/');
 
         $keys = $this->fetchKeys($directory, false);
 
@@ -208,16 +220,35 @@ class Sftp implements
             return $keys;
         }
 
-        $filteredKeys = ['keys' => [], 'dirs' => []];
-        foreach (['keys', 'dirs'] as $hash) {
-            foreach ($keys[$hash] as $key) {
-                if (str_starts_with($key, $prefix)) {
-                    $filteredKeys[$hash][] = $key;
-                }
-            }
-        }
+        return $this->filterKeysByPrefix($keys, $prefix);
+    }
 
-        return $filteredKeys;
+    /**
+     * Extracts the directory part of a key prefix.
+     *
+     * @return array<int, string>|null
+     */
+    protected function matchPrefix(string $prefix): ?array
+    {
+        $match = [];
+
+        return preg_match('/(.*?)[^\/]*$/', $prefix, $match) ? $match : null;
+    }
+
+    /**
+     * Keeps only the keys starting with the given prefix.
+     *
+     * @param array{keys: array<string>, dirs: array<string>} $keys   The keys to filter.
+     * @return array{keys: array<string>, dirs: array<string>} The filtered keys.
+     */
+    protected function filterKeysByPrefix(array $keys, string $prefix): array
+    {
+        $startsWith = static fn (string $key): bool => str_starts_with($key, $prefix);
+
+        return [
+            'keys' => array_values(array_filter($keys['keys'], $startsWith)),
+            'dirs' => array_values(array_filter($keys['dirs'], $startsWith)),
+        ];
     }
 
     /**
@@ -356,23 +387,10 @@ class Sftp implements
             return $keys;
         }
 
-        foreach ($list as $filename => $stat) {
-            if ('.' === $filename || '..' === $filename) {
-                continue;
-            }
+        /** @var array<string, mixed> $list */
+        $list = $list;
 
-            if (!is_array($stat)) {
-                continue;
-            }
-
-            $path = ltrim($directory . '/' . $filename, '/');
-            if (isset($stat['type']) && $stat['type'] === self::TYPE_DIRECTORY) {
-                $keys['dirs'][] = $path;
-            } else {
-                $keys['keys'][] = $path;
-            }
-        }
-
+        $keys = $this->collectKeysFromListing($list, $directory, $keys);
         $dirs = $keys['dirs'];
 
         if ($onlyKeys && !empty($dirs)) {
@@ -380,11 +398,68 @@ class Sftp implements
             $keys['dirs'] = [];
         }
 
-        foreach ($dirs as $dir) {
-            $nested            = $this->fetchKeys($dir, $onlyKeys);
-            $keys['keys']      = array_merge($keys['keys'], $nested['keys']);
-            $keys['dirs']      = array_merge($keys['dirs'], $nested['dirs']);
+        return $this->appendNestedKeys($keys, $dirs, $onlyKeys);
+    }
+
+    /**
+     * Adds each valid listing entry to the collected keys.
+     *
+     * @param array<string, mixed>                             $list      The raw listing.
+     * @param array{keys: array<string>, dirs: array<string>}  $keys      The collected keys.
+     * @return array{keys: array<string>, dirs: array<string>} The updated keys.
+     */
+    protected function collectKeysFromListing(array $list, string $directory, array $keys): array
+    {
+        array_walk(
+            $list,
+            function (mixed $stat, string $filename) use ($directory, &$keys): void {
+                $this->appendListedItem($filename, $stat, $directory, $keys);
+            }
+        );
+
+        return $keys;
+    }
+
+    /**
+     * Appends a single listing entry to the collected keys.
+     *
+     * @param array{keys: array<string>, dirs: array<string>} $keys The collected keys.
+     */
+    protected function appendListedItem(string $filename, mixed $stat, string $directory, array &$keys): void
+    {
+        if ('.' === $filename || '..' === $filename) {
+            return;
         }
+
+        if (!is_array($stat)) {
+            return;
+        }
+
+        $path = ltrim($directory . '/' . $filename, '/');
+        if (isset($stat['type']) && $stat['type'] === self::TYPE_DIRECTORY) {
+            $keys['dirs'][] = $path;
+        } else {
+            $keys['keys'][] = $path;
+        }
+    }
+
+    /**
+     * Recursively appends keys found in nested directories.
+     *
+     * @param array{keys: array<string>, dirs: array<string>} $keys     The collected keys.
+     * @param array<string>                                   $dirs     The directories to inspect.
+     * @return array{keys: array<string>, dirs: array<string>} The updated keys.
+     */
+    protected function appendNestedKeys(array $keys, array $dirs, bool $onlyKeys): array
+    {
+        array_walk(
+            $dirs,
+            function (string $dir) use ($onlyKeys, &$keys): void {
+                $nested       = $this->fetchKeys($dir, $onlyKeys);
+                $keys['keys'] = array_merge($keys['keys'], $nested['keys']);
+                $keys['dirs'] = array_merge($keys['dirs'], $nested['dirs']);
+            }
+        );
 
         return $keys;
     }

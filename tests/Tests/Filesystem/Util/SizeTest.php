@@ -31,6 +31,19 @@ final class SizeTest extends TestCase
         $this->assertSame(0, Size::fromContent(''));
     }
 
+    public function testComputesSizeFromContentWithoutMbString(): void
+    {
+        $size = new class extends Size {
+            protected static function hasMbString(): bool
+            {
+                return false;
+            }
+        };
+        $class = $size::class;
+
+        $this->assertSame(5, $class::fromContent('hello'));
+    }
+
     public function testComputesSizeFromAFile(): void
     {
         $tmpFile = tempnam(sys_get_temp_dir(), 'omega_');

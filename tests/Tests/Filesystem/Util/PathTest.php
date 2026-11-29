@@ -6,6 +6,7 @@ namespace Tests\Filesystem\Util;
 
 use Omega\Filesystem\Util\Path;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 #[CoversClass(Path::class)]
@@ -94,5 +95,29 @@ final class PathTest extends TestCase
     public function testNormalizesBackslashesInDirname(): void
     {
         $this->assertSame('C:/a/b', Path::dirname('C:\\a\\b\\c.txt'));
+    }
+
+    #[DataProvider('normalizePathProvider')]
+    public function testNormalizesAdditionalPathVariants(string $path, string $expected): void
+    {
+        $this->assertSame($expected, Path::normalize($path));
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     */
+    public static function normalizePathProvider(): iterable
+    {
+        yield 'empty path' => ['', ''];
+        yield 'dot segment' => ['.', ''];
+        yield 'root only' => ['/', '/'];
+        yield 'parent after normal segment' => ['a/../b', 'b'];
+        yield 'trailing parent' => ['a/..', ''];
+        yield 'parent only' => ['..', ''];
+        yield 'parent without tokens' => ['../a', 'a'];
+        yield 'dot then parent' => ['./../a', 'a'];
+        yield 'empty then parent' => ['a//../b', 'b'];
+        yield 'unc parents' => ['//server/share/../../x', '//x'];
+        yield 'windows parent' => ['C:\\Users\\..\\test', 'c:/test'];
     }
 }

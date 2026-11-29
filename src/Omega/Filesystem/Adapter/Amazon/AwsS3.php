@@ -183,27 +183,52 @@ class AwsS3 extends AbstractAmazonS3
     {
         $this->ensureBucketExists();
 
-        $options = ['Bucket' => $this->bucket];
-        if ($prefix != '') {
-            $options['Prefix'] = $this->computePath($prefix);
-        } elseif (!empty($this->options['directory'])) {
-            $options['Prefix'] = $this->options['directory'];
-        }
-
+        /** @var list<string> $keys */
         $keys = [];
-        $iter = $this->service->getIterator('ListObjects', $options);
+        $iter = $this->service->getIterator('ListObjects', $this->buildListOptions($prefix));
         foreach ($iter as $file) {
-            if (!$file instanceof \ArrayAccess) {
-                continue;
-            }
-
-            $key = $file['Key'] ?? null;
-            if (is_string($key)) {
-                $keys[] = $this->computeKey($key);
-            }
+            $this->appendKey($keys, $file);
         }
 
         return ['keys' => $keys, 'dirs' => []];
+    }
+
+    /**
+     * Builds the options used to list the objects of the bucket.
+     *
+     * @param string $prefix The prefix to filter the objects.
+     * @return array{Bucket: string, Prefix?: string} The list options.
+     */
+    private function buildListOptions(string $prefix): array
+    {
+        /** @var array{Bucket: string, Prefix?: string} $options */
+        $options = ['Bucket' => $this->bucket];
+        if ($prefix != '') {
+            $options['Prefix'] = $this->computePath($prefix);
+        } elseif (!empty($this->options['directory']) && is_string($this->options['directory'])) {
+            $options['Prefix'] = $this->options['directory'];
+        }
+
+        return $options;
+    }
+
+    /**
+     * Adds the key of a listed object to the result list when it is valid.
+     *
+     * @param list<string> $keys The list of keys to append to.
+     * @param mixed        $file The listed object.
+     * @return void
+     */
+    private function appendKey(array &$keys, mixed $file): void
+    {
+        if (!$file instanceof \ArrayAccess) {
+            return;
+        }
+
+        $key = $file['Key'] ?? null;
+        if (is_string($key)) {
+            $keys[] = $this->computeKey($key);
+        }
     }
 
     /**
