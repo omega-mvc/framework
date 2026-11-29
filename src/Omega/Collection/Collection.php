@@ -18,8 +18,12 @@ namespace Omega\Collection;
 
 use function array_chunk;
 use function array_diff_key;
+use function array_fill_keys;
+use function array_filter;
 use function array_key_exists;
 use function array_key_first;
+use function array_keys;
+use function array_map;
 use function array_reverse;
 use function array_slice;
 use function array_values;
@@ -35,6 +39,7 @@ use function ksort;
 use function shuffle;
 use function uasort;
 
+use const ARRAY_FILTER_USE_BOTH;
 use const INF;
 
 /**
@@ -255,14 +260,15 @@ class Collection extends AbstractCollectionImmutable
      */
     private function filterByCondition(callable $condition, bool $invert = false): self
     {
-        $newCollection = [];
-        foreach ($this->collection as $key => $item) {
-            $result = $condition($item, $key);
-            if ($invert ? !$result : $result) {
-                $newCollection[$key] = $item;
-            }
-        }
-        return $this->replace($newCollection);
+        return $this->replace(array_filter(
+            $this->collection,
+            static function (mixed $item, int|string $key) use ($condition, $invert): bool {
+                $result = $condition($item, $key);
+
+                return $invert ? !$result : $result;
+            },
+            ARRAY_FILTER_USE_BOTH
+        ));
     }
 
     /**
@@ -414,14 +420,11 @@ class Collection extends AbstractCollectionImmutable
      */
     public function except(array $excepts): self
     {
-        $newCollection = [];
-        foreach ($this->collection as $key => $item) {
-            if (!in_array($key, $excepts, true)) {
-                $newCollection[$key] = $item;
-            }
-        }
-
-        return $this->replace($newCollection);
+        return $this->replace(array_filter(
+            $this->collection,
+            static fn (mixed $item, int|string $key): bool => !in_array($key, $excepts, true),
+            ARRAY_FILTER_USE_BOTH
+        ));
     }
 
     /**
@@ -434,14 +437,11 @@ class Collection extends AbstractCollectionImmutable
      */
     public function only(array $only): self
     {
-        $newCollection = [];
-        foreach ($this->collection as $key => $item) {
-            if (in_array($key, $only, true)) {
-                $newCollection[$key] = $item;
-            }
-        }
-
-        return $this->replace($newCollection);
+        return $this->replace(array_filter(
+            $this->collection,
+            static fn (mixed $item, int|string $key): bool => in_array($key, $only, true),
+            ARRAY_FILTER_USE_BOTH
+        ));
     }
 
     /**
@@ -473,36 +473,68 @@ class Collection extends AbstractCollectionImmutable
     private function flattenRecursing(array $array, float|int $depth = INF): array
     {
         $result = [];
-
-        foreach ($array as $key => $item) {
-            $item = $item instanceof Collection ? $item->all() : $item;
-
-            if (!is_array($item)) {
-                $values = [$key => $item];
-            } elseif ($depth === 1) {
-                $values = array_values($item);
-            } else {
-                $values = $this->flattenRecursing($item, $depth - 1);
+        array_walk(
+            $array,
+            function (mixed $item, int|string $key) use ($depth, &$result): void {
+                $this->appendFlattenedItem($result, $item, $key, $depth);
             }
-
-            foreach ($values as $childKey => $value) {
-                if (is_string($childKey)) {
-                    $result[$childKey] = $value;
-
-                    continue;
-                }
-
-                if (array_key_exists($childKey, $result)) {
-                    $result[] = $value;
-
-                    continue;
-                }
-
-                $result[$childKey] = $value;
-            }
-        }
+        );
 
         return $result;
+    }
+
+    /**
+     * Append one flattened item to the result array.
+     *
+     * @param array<array-key, mixed> $result The accumulating result.
+     * @param mixed $item The item to flatten.
+     * @param int|string $key The item key.
+     * @param float|int $depth Remaining flatten depth.
+     * @return void
+     */
+    protected function appendFlattenedItem(array &$result, mixed $item, int|string $key, float|int $depth): void
+    {
+        $item = $item instanceof Collection ? $item->all() : $item;
+
+        if (!is_array($item)) {
+            $values = [$key => $item];
+        } elseif ($depth === 1) {
+            $values = array_values($item);
+        } else {
+            $values = $this->flattenRecursing($item, $depth - 1);
+        }
+
+        array_walk(
+            $values,
+            function (mixed $value, int|string $childKey) use (&$result): void {
+                $this->appendFlattenedValue($result, $childKey, $value);
+            }
+        );
+    }
+
+    /**
+     * Append one flattened value with its final key.
+     *
+     * @param array<array-key, mixed> $result The accumulating result.
+     * @param int|string $childKey The value key.
+     * @param mixed $value The value to append.
+     * @return void
+     */
+    protected function appendFlattenedValue(array &$result, int|string $childKey, mixed $value): void
+    {
+        if (is_string($childKey)) {
+            $result[$childKey] = $value;
+
+            return;
+        }
+
+        if (array_key_exists($childKey, $result)) {
+            $result[] = $value;
+
+            return;
+        }
+
+        $result[$childKey] = $value;
     }
 
     /**
@@ -557,16 +589,17 @@ class Collection extends AbstractCollectionImmutable
     public function assocBy(callable $callable): Collection
     {
         $newCollection = [];
-        foreach ($this->collection as $key => $item) {
-            $arrayAssoc = $callable($item, $key);
-            $newKey     = array_key_first($arrayAssoc);
+        array_walk(
+            $this->collection,
+            function (mixed $item, int|string $key) use ($callable, &$newCollection): void {
+                $arrayAssoc = $callable($item, $key);
+                $newKey     = array_key_first($arrayAssoc);
 
-            if (null === $newKey) {
-                continue;
+                if (null !== $newKey) {
+                    $newCollection[$newKey] = $arrayAssoc[$newKey];
+                }
             }
-
-            $newCollection[$newKey] = $arrayAssoc[$newKey];
-        }
+        );
 
         return new self($newCollection);
     }
@@ -613,28 +646,27 @@ class Collection extends AbstractCollectionImmutable
     /**
      * Remove the given values from the collection.
      *
-     * @param array<TKey, TValue> $collection Values to exclude.
+     * @param array<array-key, mixed> $collection Values to exclude.
      * @return $this
      */
     public function diff(array $collection): self
     {
-        $exclude = [];
-        foreach ($collection as $value) {
-            $scalar = $this->toStringValue($value);
-            if (null !== $scalar) {
-                $exclude[$scalar] = true;
-            }
-        }
+        /** @var array<int, string> $keys */
+        $keys = array_values(array_filter(
+            array_map([$this, 'toStringValue'], $collection),
+            static fn (mixed $scalar): bool => null !== $scalar
+        ));
+        /** @var array<string, bool> $exclude */
+        $exclude = array_fill_keys($keys, true);
 
-        $newCollection = [];
-        foreach ($this->collection as $key => $value) {
-            $scalar = $this->toStringValue($value);
-            if (null === $scalar || !isset($exclude[$scalar])) {
-                $newCollection[$key] = $value;
-            }
-        }
+        return $this->replace(array_filter(
+            $this->collection,
+            function (mixed $value) use ($exclude): bool {
+                $scalar = $this->toStringValue($value);
 
-        return $this->replace($newCollection);
+                return null === $scalar || !isset($exclude[$scalar]);
+            }
+        ));
     }
 
     /**
@@ -653,47 +685,49 @@ class Collection extends AbstractCollectionImmutable
     /**
      * Remove the items whose key/value pairs are present in the given array.
      *
-     * @param array<TKey, TValue> $collection Key/value pairs to exclude.
+     * @param array<array-key, mixed> $collection Key/value pairs to exclude.
      * @return $this
      */
     public function diffAssoc(array $collection): self
     {
         $exclude = $this->keyedScalars($collection);
 
-        $newCollection = [];
-        foreach ($this->collection as $key => $value) {
-            $pair = $this->assocPairKey($key, $value);
-            if (null === $pair || !isset($exclude[$pair])) {
-                $newCollection[$key] = $value;
-            }
-        }
+        return $this->replace(array_filter(
+            $this->collection,
+            function (mixed $value, int|string $key) use ($exclude): bool {
+                $pair = $this->assocPairKey($key, $value);
 
-        return $this->replace($newCollection);
+                return null === $pair || !isset($exclude[$pair]);
+            },
+            ARRAY_FILTER_USE_BOTH
+        ));
     }
 
     /**
      * Keep only items that are not present in the current collection.
      *
-     * @param array<TKey, TValue> $collection Values to compare.
+     * @param array<array-key, mixed> $collection Values to compare.
      * @return $this
      */
     public function complement(array $collection): self
     {
-        $exclude = [];
-        foreach ($this->collection as $value) {
-            $scalar = $this->toStringValue($value);
-            if (null !== $scalar) {
-                $exclude[$scalar] = true;
-            }
-        }
+        /** @var array<int, string> $keys */
+        $keys = array_values(array_filter(
+            array_map([$this, 'toStringValue'], $this->collection),
+            static fn (mixed $scalar): bool => null !== $scalar
+        ));
+        /** @var array<string, bool> $exclude */
+        $exclude = array_fill_keys($keys, true);
 
-        $newCollection = [];
-        foreach ($collection as $key => $value) {
-            $scalar = $this->toStringValue($value);
-            if (null === $scalar || !isset($exclude[$scalar])) {
-                $newCollection[$key] = $value;
+        /** @var array<TKey, TValue> $newCollection */
+        $newCollection = array_filter(
+            $collection,
+            function (mixed $value) use ($exclude): bool {
+                $scalar = $this->toStringValue($value);
+
+                return null === $scalar || !isset($exclude[$scalar]);
             }
-        }
+        );
 
         return $this->replace($newCollection);
     }
@@ -714,20 +748,23 @@ class Collection extends AbstractCollectionImmutable
     /**
      * Keep only key/value pairs that are not present in the current collection.
      *
-     * @param array<TKey, TValue> $collection Key/value pairs to compare.
+     * @param array<array-key, mixed> $collection Key/value pairs to compare.
      * @return $this
      */
     public function complementAssoc(array $collection): self
     {
         $exclude = $this->keyedScalars($this->collection);
 
-        $newCollection = [];
-        foreach ($collection as $key => $value) {
-            $pair = $this->assocPairKey($key, $value);
-            if (null === $pair || !isset($exclude[$pair])) {
-                $newCollection[$key] = $value;
-            }
-        }
+        /** @var array<TKey, TValue> $newCollection */
+        $newCollection = array_filter(
+            $collection,
+            function (mixed $value, int|string $key) use ($exclude): bool {
+                $pair = $this->assocPairKey($key, $value);
+
+                return null === $pair || !isset($exclude[$pair]);
+            },
+            ARRAY_FILTER_USE_BOTH
+        );
 
         return $this->replace($newCollection);
     }
@@ -761,13 +798,18 @@ class Collection extends AbstractCollectionImmutable
      */
     private function keyedScalars(array $collection): array
     {
-        $map = [];
-        foreach ($collection as $key => $value) {
-            $pair = $this->assocPairKey($key, $value);
-            if (null !== $pair) {
-                $map[$pair] = true;
-            }
-        }
+        /** @var array<int, string> $pairs */
+        $pairs = array_values(array_filter(
+            array_map(
+                fn (mixed $value, int|string $key): ?string => $this->assocPairKey($key, $value),
+                $collection,
+                array_keys($collection)
+            ),
+            static fn (mixed $pair): bool => null !== $pair
+        ));
+
+        /** @var array<string, bool> $map */
+        $map = array_fill_keys($pairs, true);
 
         return $map;
     }
