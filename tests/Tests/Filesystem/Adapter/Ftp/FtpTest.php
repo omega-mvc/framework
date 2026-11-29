@@ -54,17 +54,21 @@ final class FtpTest extends TestCase
         self::$root = sys_get_temp_dir() . '/omega_ftp_' . uniqid();
         mkdir(self::$root, 0777, true);
 
+        $logPrefix = sys_get_temp_dir() . '/omega_ftp_' . uniqid();
         $descriptors = [
             0 => ['pipe', 'r'],
-            1 => ['file', '/tmp/fake_ftpd.out', 'w'],
-            2 => ['file', '/tmp/fake_ftpd.err', 'w'],
+            1 => ['file', $logPrefix . '.out', 'w'],
+            2 => ['file', $logPrefix . '.err', 'w'],
         ];
         $server = proc_open(
-            ['python3', '/tmp/fake_ftpd.py', self::$root, (string) self::PORT],
+            ['python3', __DIR__ . '/fake_ftpd.py', self::$root, (string) self::PORT],
             $descriptors,
             $pipes
         );
-        self::$server = false !== $server ? $server : null;
+        if (false === $server) {
+            self::fail('Unable to spawn the fake FTP server.');
+        }
+        self::$server = $server;
 
         for ($i = 0; $i < 100; $i++) {
             $socket = @fsockopen('127.0.0.1', self::PORT, $errno, $error, 0.1);
