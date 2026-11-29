@@ -22,11 +22,15 @@ use ReturnTypeWillChange;
 use Traversable;
 
 use function array_column;
+use function array_count_values;
+use function array_filter;
 use function array_key_exists;
 use function array_key_first;
 use function array_key_last;
 use function array_keys;
+use function array_map;
 use function array_rand;
+use function array_reduce;
 use function array_slice;
 use function array_sum;
 use function array_values;
@@ -37,7 +41,6 @@ use function in_array;
 use function is_array;
 use function is_float;
 use function is_int;
-use function is_null;
 use function is_object;
 use function is_string;
 use function json_encode;
@@ -46,8 +49,10 @@ use function method_exists;
 use function min;
 use function next;
 use function prev;
+use function array_walk;
 use function var_dump;
 
+use const ARRAY_FILTER_USE_BOTH;
 use const JSON_THROW_ON_ERROR;
 
 /**
@@ -244,37 +249,100 @@ abstract class AbstractCollectionImmutable implements CollectionInterface
     {
         $results = [];
 
-        foreach ($this->collection as $item) {
-            $itemValue = null;
-            $itemKey   = null;
-
-            if (is_array($item)) {
-                $itemValue = $item[$value] ?? null;
-
-                if (null !== $key) {
-                    $itemKey = $item[$key] ?? null;
-                }
-            } elseif (is_object($item)) {
-                $itemValue = $item->{$value};
-
-                if (null !== $key) {
-                    $itemKey = $item->{$key};
-                }
-            } else {
-                continue;
+        array_walk(
+            $this->collection,
+            function (mixed $item) use (&$results, $value, $key): void {
+                $this->appendPluckedItem($results, $item, $value, $key);
             }
-
-            if (is_null($key)) {
-                $results[] = $itemValue;
-                continue;
-            }
-
-            if (is_int($itemKey) || is_string($itemKey)) {
-                $results[$itemKey] = $itemValue;
-            }
-        }
+        );
 
         return $results;
+    }
+
+    /**
+     * Append the value extracted from a single item to a pluck result set.
+     *
+     * @param array<int|string, mixed> $results Result set to extend.
+     * @param mixed $item Item to inspect.
+     * @param int|string $value Property or key holding the extracted value.
+     * @param int|string|null $key Optional property or key used as result index.
+     * @return void
+     */
+    protected function appendPluckedItem(array &$results, mixed $item, int|string $value, int|string|null $key): void
+    {
+        if (is_array($item)) {
+            $this->appendPluckedArray($results, $item, $value, $key);
+            return;
+        }
+
+        if (is_object($item)) {
+            $this->appendPluckedObject($results, $item, $value, $key);
+        }
+    }
+
+    /**
+     * Append the values extracted from an array item.
+     *
+     * @param array<int|string, mixed> $results Result set to extend.
+     * @param array<int|string, mixed> $item Item to inspect.
+     * @param int|string $value Property or key holding the extracted value.
+     * @param int|string|null $key Optional property or key used as result index.
+     * @return void
+     */
+    protected function appendPluckedArray(
+        array &$results,
+        array $item,
+        int|string $value,
+        int|string|null $key
+    ): void {
+        $itemValue = $item[$value] ?? null;
+
+        $this->appendPluckedValue($results, $itemValue, null === $key ? null : ($item[$key] ?? null), $key);
+    }
+
+    /**
+     * Append the values extracted from an object item.
+     *
+     * @param array<int|string, mixed> $results Result set to extend.
+     * @param object $item Item to inspect.
+     * @param int|string $value Property holding the extracted value.
+     * @param int|string|null $key Optional property used as result index.
+     * @return void
+     */
+    protected function appendPluckedObject(
+        array &$results,
+        object $item,
+        int|string $value,
+        int|string|null $key
+    ): void {
+        $this->appendPluckedValue($results, $item->{$value}, null === $key ? null : $item->{$key}, $key);
+    }
+
+    /**
+     * Append an extracted value using an optional index.
+     *
+     * @param array<int|string, mixed> $results Result set to extend.
+     * @param mixed $itemValue Extracted value.
+     * @param mixed $itemKey Extracted index.
+     * @param int|string|null $key Optional index selector.
+     * @return void
+     */
+    protected function appendPluckedValue(
+        array &$results,
+        mixed $itemValue,
+        mixed $itemKey,
+        int|string|null $key
+    ): void {
+        if (null === $key) {
+            $results[] = $itemValue;
+            return;
+        }
+
+        if (!is_int($itemKey) && !is_string($itemKey)) {
+            return;
+        }
+
+        $results[$itemKey] = $itemValue;
     }
 
     /**
@@ -298,14 +366,13 @@ abstract class AbstractCollectionImmutable implements CollectionInterface
      */
     public function countIf(callable $condition): int
     {
-        $count = 0;
-        foreach ($this->collection as $key => $item) {
-            $doSomething = call_user_func($condition, $item, $key);
-
-            $count += $doSomething === true ? 1 : 0;
-        }
-
-        return $count;
+        return count(
+            array_filter(
+                $this->collection,
+                static fn (mixed $item, int|string $key): bool => true === call_user_func($condition, $item, $key),
+                ARRAY_FILTER_USE_BOTH
+            )
+        );
     }
 
     /**
@@ -317,23 +384,36 @@ abstract class AbstractCollectionImmutable implements CollectionInterface
      */
     public function countBy(): array
     {
-        $counts = [];
+        $keys = array_filter(
+            array_map([$this, 'countKey'], $this->collection),
+            static fn (int|string|null $key): bool => null !== $key
+        );
 
-        foreach ($this->collection as $value) {
-            if (is_int($value) || is_string($value)) {
-                $countKey = $value;
-            } elseif (is_float($value)) {
-                $countKey = (string) $value;
-            } elseif (is_object($value) && method_exists($value, '__toString')) {
-                $countKey = (string) $value;
-            } else {
-                continue;
-            }
+        /** @var array<int|string> $keys */
+        return array_count_values($keys);
+    }
 
-            $counts[$countKey] = ($counts[$countKey] ?? 0) + 1;
+    /**
+     * Compute the counting key for a single collection value.
+     *
+     * @param mixed $value Value to convert into a counting key.
+     * @return int|string|null Counting key, or null when the value cannot be used as one.
+     */
+    protected function countKey(mixed $value): int|string|null
+    {
+        if (is_int($value) || is_string($value)) {
+            return $value;
         }
 
-        return $counts;
+        if (is_float($value)) {
+            return (string) $value;
+        }
+
+        if (is_object($value) && method_exists($value, '__toString')) {
+            return (string) $value;
+        }
+
+        return null;
     }
 
     /**
@@ -346,13 +426,13 @@ abstract class AbstractCollectionImmutable implements CollectionInterface
      */
     public function each(callable $callable): self
     {
-        foreach ($this->collection as $key => $item) {
-            $doSomething = call_user_func($callable, $item, $key);
-
-            if (false === $doSomething) {
-                break;
-            }
-        }
+        array_reduce(
+            array_keys($this->collection),
+            function (bool $stopped, int|string $key) use ($callable): bool {
+                return $stopped || false === call_user_func($callable, $this->collection[$key], $key);
+            },
+            false
+        );
 
         return $this;
     }
@@ -610,15 +690,9 @@ abstract class AbstractCollectionImmutable implements CollectionInterface
             return 0;
         }
 
-        $maximum = null;
+        $integers = array_filter($values, 'is_int');
 
-        foreach ($values as $value) {
-            if (is_int($value) && (null === $maximum || $value > $maximum)) {
-                $maximum = $value;
-            }
-        }
-
-        return $maximum ?? 0;
+        return [] === $integers ? 0 : max($integers);
     }
 
     /**
@@ -638,15 +712,9 @@ abstract class AbstractCollectionImmutable implements CollectionInterface
             return 0;
         }
 
-        $minimum = null;
+        $integers = array_filter($values, 'is_int');
 
-        foreach ($values as $value) {
-            if (is_int($value) && (null === $minimum || $value < $minimum)) {
-                $minimum = $value;
-            }
-        }
-
-        return $minimum ?? 0;
+        return [] === $integers ? 0 : min($integers);
     }
 
     /**
