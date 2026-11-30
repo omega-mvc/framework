@@ -6,7 +6,7 @@
  * @link      https://omega-mvc.github.io
  * @author    Adriano Giovannini <agisoftt@gmail.com>
  * @copyright Copyright (c) 2025 - 2026 Adriano Giovannini (https://omega-mvc.github.io)
- * @license   https://www.gnu.org/licenses/gpl-3.0-standalone.html     GPL V3.0+
+ * @license   https://www.gnu.org/licenses/gpl-3.0-standalone.html     GPL-3.0-or-later
  * @version   2.0.0
  */
 
@@ -28,7 +28,7 @@ use Throwable;
  * @link       https://omega-mvc.github.io
  * @author     Adriano Giovannini <agisoftt@gmail.com>
  * @copyright  Copyright (c) 2025 - 2026 Adriano Giovannini (https://omega-mvc.github.io)
- * @license    https://www.gnu.org/licenses/gpl-3.0-standalone.html     GPL V3.0+
+ * @license    https://www.gnu.org/licenses/gpl-3.0-standalone.html     GPL-3.0-or-later
  * @version    2.0.0
  *
  * @method static Job    push(Closure $job, array<string, mixed> $data = [], ?string $queue = null, int $delay = 0)
