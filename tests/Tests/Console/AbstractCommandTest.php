@@ -11,6 +11,7 @@ use Omega\Console\Exceptions\InvalidArgumentException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\CommandTester;
+use Tests\Console\Fixtures\ArrayShortcutCommand;
 use Tests\Console\Fixtures\BadArgumentCountCommand;
 use Tests\Console\Fixtures\BadArgumentDescriptionCommand;
 use Tests\Console\Fixtures\BadArgumentModeCommand;
@@ -18,6 +19,7 @@ use Tests\Console\Fixtures\BadOptionCountCommand;
 use Tests\Console\Fixtures\BadOptionDescriptionCommand;
 use Tests\Console\Fixtures\BadOptionModeCommand;
 use Tests\Console\Fixtures\BadOptionShortcutCommand;
+use Tests\Console\Fixtures\BadShortcutEntriesCommand;
 use Tests\Console\Fixtures\BadSuggestedValuesCommand;
 use Tests\Console\Fixtures\CallerCommand;
 use Tests\Console\Fixtures\DemoCommand;
@@ -140,6 +142,20 @@ final class AbstractCommandTest extends TestCase
         $command = new SuggestedArrayCommand();
 
         $this->assertTrue($command->getDefinition()->getOption('sug')->hasCompletion());
+    }
+
+    public function testSupportsAnArrayOfShortcuts(): void
+    {
+        $command = new ArrayShortcutCommand();
+
+        $this->assertTrue($command->getDefinition()->hasOption('opt'));
+    }
+
+    public function testThrowsWhenAShortcutEntryIsNotAString(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        new BadShortcutEntriesCommand();
     }
 
     public function testThrowsWhenAnArgumentConfigurationHasTooFewElements(): void

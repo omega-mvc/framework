@@ -36,15 +36,17 @@ use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\ConsoleOutput;
 use Symfony\Component\Console\Output\OutputInterface;
 
+use function array_walk;
 use function basename;
 use function class_exists;
 use function file_exists;
 use function getenv;
 use function is_array;
 use function is_dir;
+use function is_string;
 use function Omega\Application\slash;
+use function preg_match;
 use function putenv;
-use function str_contains;
 
 /**
  * Console application entry point for Omega.
@@ -118,9 +120,7 @@ class ConsoleApplication
         $input  = is_array($input) ? new ArgvInput($input) : ($input ?? new ArgvInput());
         $output = $output ?? new ConsoleOutput();
 
-        $shell = getenv('SHELL');
-
-        if (!$shell || !str_contains($shell, 'bash') && !str_contains($shell, 'zsh') && !str_contains($shell, 'fish')) {
+        if (1 !== preg_match('/bash|zsh|fish/', (string) getenv('SHELL'))) {
             putenv('SHELL=/bin/bash');
         }
 
@@ -213,13 +213,24 @@ class ConsoleApplication
             return [];
         }
 
+        /** @var array<string, class-string<Command>> $commands */
         $commands = [];
 
-        foreach ($cached as $name => $class) {
-            if (is_string($name) && is_string($class) && is_a($class, Command::class, true)) {
+        array_walk(
+            $cached,
+            static function (mixed $class, int|string $name) use (&$commands): void {
+                if (!is_string($name)) {
+                    return;
+                }
+                if (!is_string($class)) {
+                    return;
+                }
+                if (!is_a($class, Command::class, true)) {
+                    return;
+                }
                 $commands[$name] = $class;
             }
-        }
+        );
 
         return $commands;
     }
@@ -250,36 +261,77 @@ class ConsoleApplication
             $commandPaths['App\\Console\\Commands\\'] = $appCommandPath;
         }
 
+        /** @var array<string, class-string<Command>> $commands */
         $commands = [];
 
-        foreach ($commandPaths as $namespace => $path) {
-            if (!is_dir($path)) {
-                continue;
+        array_walk(
+            $commandPaths,
+            function (string $path, string $namespace) use (&$commands): void {
+                $this->discoverCommandsInPath($path, $namespace, $commands);
             }
-
-            foreach ($this->findFiles($path, '*Command.php') as $file) {
-                $className = $namespace . basename($file, '.php');
-                if (!class_exists($className) || !is_a($className, Command::class, true)) {
-                    continue;
-                }
-
-                $reflection = new ReflectionClass($className);
-                $attribute = $reflection->getAttributes(AsCommand::class)[0] ?? null;
-
-                if ($attribute) {
-                    $instance = $attribute->newInstance();
-
-                    $commands[$instance->name] = $className;
-
-                    if (!empty($instance->aliases)) {
-                        foreach ($instance->aliases as $alias) {
-                            $commands[$alias] = $className;
-                        }
-                    }
-                }
-            }
-        }
+        );
 
         return $commands;
+    }
+
+    /**
+     * Discover command classes inside a single directory.
+     *
+     * @param string                                  $path      Directory to scan
+     * @param string                                  $namespace Namespace prefix of the classes
+     * @param array<string, class-string<Command>>    $commands  Command map being built
+     * @return void
+     */
+    private function discoverCommandsInPath(string $path, string $namespace, array &$commands): void
+    {
+        if (!is_dir($path)) {
+            return;
+        }
+
+        $files = $this->findFiles($path, '*Command.php');
+
+        array_walk(
+            $files,
+            function (string $file) use ($namespace, &$commands): void {
+                $this->discoverCommandFile($file, $namespace, $commands);
+            }
+        );
+    }
+
+    /**
+     * Register a single discovered command file, including its aliases.
+     *
+     * @param string                                  $file      Candidate command file
+     * @param string                                  $namespace Namespace prefix of the class
+     * @param array<string, class-string<Command>>    $commands  Command map being built
+     * @return void
+     */
+    private function discoverCommandFile(string $file, string $namespace, array &$commands): void
+    {
+        $className = $namespace . basename($file, '.php');
+
+        if (!class_exists($className)) {
+            return;
+        }
+
+        if (!is_a($className, Command::class, true)) {
+            return;
+        }
+
+        $attribute = (new ReflectionClass($className))->getAttributes(AsCommand::class)[0] ?? null;
+
+        if (!$attribute) {
+            return;
+        }
+
+        $instance = $attribute->newInstance();
+        $commands[$instance->name] = $className;
+
+        array_walk(
+            $instance->aliases,
+            static function (string $alias) use ($className, &$commands): void {
+                $commands[$alias] = $className;
+            }
+        );
     }
 }

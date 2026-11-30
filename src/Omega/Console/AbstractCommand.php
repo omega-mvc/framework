@@ -28,6 +28,8 @@ use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Terminal;
 use Throwable;
 
+use function array_filter;
+use function array_walk;
 use function count;
 use function is_array;
 use function is_int;
@@ -172,63 +174,80 @@ abstract class AbstractCommand extends Command
         $this->setAliases($settings->aliases);
         $this->setHidden($settings->hidden);
 
-        foreach ($settings->arguments as $name => $config) {
-            if (count($config) < 2 || count($config) > 3) {
-                throw new InvalidArgumentException(
-                    "Argument configuration for '$name' must be an array with 2 or 3 elements: "
-                    . '[mode:int, description:string, default?]'
-                );
-            }
+        array_walk($settings->arguments, $this->configureArgument(...));
+        array_walk($settings->options, $this->configureOption(...));
+    }
 
-            [$mode, $description] = $config;
-            $default = $config[2] ?? null;
-
-            if (!is_int($mode) || $mode < 0 || $mode > 7) {
-                throw new InvalidArgumentException("Argument '$name': mode must be an integer between 0 and 7.");
-            }
-            if (!is_string($description)) {
-                throw new InvalidArgumentException("Argument '$name': description must be a string.");
-            }
-
-            $this->addArgument($name, $mode, $description, $default);
+    /**
+     * Validates and registers a single argument definition.
+     *
+     * @param array<int, mixed> $config Argument definition
+     * @param int|string        $name   Argument name
+     * @return void
+     * @throws InvalidArgumentException If the definition is invalid
+     */
+    private function configureArgument(array $config, int|string $name): void
+    {
+        if (count($config) < 2 || count($config) > 3) {
+            throw new InvalidArgumentException(
+                "Argument configuration for '$name' must be an array with 2 or 3 elements: "
+                . '[mode:int, description:string, default?]'
+            );
         }
 
-        foreach ($settings->options as $name => $config) {
-            if (count($config) < 3 || count($config) > 5) {
-                throw new InvalidArgumentException(
-                    "Option configuration for '$name' must be an array with 3-5 elements: "
-                    . '[shortcut:string|array|null, mode:int, description:string, default?, suggestedValues?]'
-                );
-            }
+        [$mode, $description] = $config;
+        $default = $config[2] ?? null;
 
-            $shortcut = $config[0];
-            $mode = $config[1];
-            $description = $config[2];
-            $default = $config[3] ?? null;
-            $suggestedValues = $config[4] ?? [];
-
-            if (!is_int($mode) || $mode < 0 || $mode > 127) {
-                throw new InvalidArgumentException("Option '$name': mode must be an integer between 0 and 127.");
-            }
-            if (!is_string($description)) {
-                throw new InvalidArgumentException("Option '$name': description must be a string.");
-            }
-            if (!is_null($shortcut) && !is_string($shortcut) && !is_array($shortcut)) {
-                throw new InvalidArgumentException("Option '$name': shortcut must be string, array or null.");
-            }
-            if (is_array($shortcut)) {
-                foreach ($shortcut as $candidate) {
-                    if (!is_string($candidate)) {
-                        throw new InvalidArgumentException("Option '$name': shortcut entries must be strings.");
-                    }
-                }
-            }
-            if (!is_array($suggestedValues) && !$suggestedValues instanceof Closure) {
-                throw new InvalidArgumentException("Option '$name': suggestedValues must be array or Closure.");
-            }
-            /** @var array<string>|string|null $shortcut */
-            $this->addOption($name, $shortcut, $mode, $description, $default, $suggestedValues);
+        if (!is_int($mode) || $mode < 0 || $mode > 7) {
+            throw new InvalidArgumentException("Argument '$name': mode must be an integer between 0 and 7.");
         }
+        if (!is_string($description)) {
+            throw new InvalidArgumentException("Argument '$name': description must be a string.");
+        }
+
+        $this->addArgument((string) $name, $mode, $description, $default);
+    }
+
+    /**
+     * Validates and registers a single option definition.
+     *
+     * @param array<int, mixed> $config Option definition
+     * @param int|string        $name   Option name
+     * @return void
+     * @throws InvalidArgumentException If the definition is invalid
+     */
+    private function configureOption(array $config, int|string $name): void
+    {
+        if (count($config) < 3 || count($config) > 5) {
+            throw new InvalidArgumentException(
+                "Option configuration for '$name' must be an array with 3-5 elements: "
+                . '[shortcut:string|array|null, mode:int, description:string, default?, suggestedValues?]'
+            );
+        }
+
+        $shortcut = $config[0];
+        $mode = $config[1];
+        $description = $config[2];
+        $default = $config[3] ?? null;
+        $suggestedValues = $config[4] ?? [];
+
+        if (!is_int($mode) || $mode < 0 || $mode > 127) {
+            throw new InvalidArgumentException("Option '$name': mode must be an integer between 0 and 127.");
+        }
+        if (!is_string($description)) {
+            throw new InvalidArgumentException("Option '$name': description must be a string.");
+        }
+        if (!is_null($shortcut) && !is_string($shortcut) && !is_array($shortcut)) {
+            throw new InvalidArgumentException("Option '$name': shortcut must be string, array or null.");
+        }
+        if (is_array($shortcut) && count(array_filter($shortcut, 'is_string')) !== count($shortcut)) {
+            throw new InvalidArgumentException("Option '$name': shortcut entries must be strings.");
+        }
+        if (!is_array($suggestedValues) && !$suggestedValues instanceof Closure) {
+            throw new InvalidArgumentException("Option '$name': suggestedValues must be array or Closure.");
+        }
+        /** @var array<string>|string|null $shortcut */
+        $this->addOption((string) $name, $shortcut, $mode, $description, $default, $suggestedValues);
     }
 
     /**

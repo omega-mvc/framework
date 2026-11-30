@@ -129,6 +129,7 @@ final class ConsoleApplicationTest extends TestCase
                 'demo:hello' => DemoCommand::class,
                 'missing:class' => 'No\\Such\\Class',
                 'not:a-command' => stdClass::class,
+                'not:a-string' => 123,
                 5 => DemoCommand::class,
                 'plain:run' => PlainCommand::class,
             ], true) . ';'
@@ -295,6 +296,63 @@ final class ConsoleApplicationTest extends TestCase
             $this->assertSame(0, $exit);
             $this->assertSame('/bin/zsh', getenv('SHELL'));
             $this->assertStringContainsString('Framework:', $output->fetch());
+
+            $app->flush();
+        } finally {
+            if (false === $previousShell) {
+                putenv('SHELL');
+            } else {
+                putenv('SHELL=' . $previousShell);
+            }
+
+            $this->removeConsoleBase($base);
+        }
+    }
+
+    public function testHandlesAnArrayInputWithASupportedShell(): void
+    {
+        $base = $this->newConsoleBase();
+        $previousShell = getenv('SHELL');
+        putenv('SHELL=/bin/zsh');
+
+        try {
+            $app = new Application($base);
+            $console = new ConsoleApplicationHarness($app);
+            $output = new BufferedOutput();
+
+            $exit = $console->handle(['omega', '--version'], $output);
+
+            $this->assertSame(0, $exit);
+            $this->assertSame('/bin/zsh', getenv('SHELL'));
+            $this->assertStringContainsString('Framework:', $output->fetch());
+
+            $app->flush();
+        } finally {
+            if (false === $previousShell) {
+                putenv('SHELL');
+            } else {
+                putenv('SHELL=' . $previousShell);
+            }
+
+            $this->removeConsoleBase($base);
+        }
+    }
+
+    public function testHandlesAPrebuiltInputWithAnUnsupportedShell(): void
+    {
+        $base = $this->newConsoleBase();
+        $previousShell = getenv('SHELL');
+        putenv('SHELL=/usr/bin/nologin');
+
+        try {
+            $app = new Application($base);
+            $console = new ConsoleApplicationHarness($app);
+            $output = new BufferedOutput();
+
+            $exit = $console->handle(new ArrayInput(['--version' => true]), $output);
+
+            $this->assertSame(0, $exit);
+            $this->assertSame('/bin/bash', getenv('SHELL'));
 
             $app->flush();
         } finally {

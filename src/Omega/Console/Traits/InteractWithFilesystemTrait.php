@@ -14,17 +14,20 @@ declare(strict_types=1);
 
 namespace Omega\Console\Traits;
 
+use FilesystemIterator;
+
+use function array_filter;
+use function array_keys;
+use function array_map;
+use function array_merge;
 use function basename;
 use function fnmatch;
 use function is_dir;
-use function is_file;
 use function is_link;
+use function iterator_to_array;
 use function realpath;
-use function scandir;
 use function sort;
 use function str_starts_with;
-
-use const DIRECTORY_SEPARATOR;
 
 /**
  * Trait providing filesystem utilities for console commands or services.
@@ -70,23 +73,21 @@ trait InteractWithFilesystemTrait
         }
 
         $patterns = (array) $patterns;
-        $files    = [];
 
-        foreach ($this->collectFiles($directory) as $path) {
-            $name = basename($path);
+        $paths = array_filter(
+            $this->collectFiles($directory),
+            static fn (string $path): bool => !str_starts_with(basename($path), '.')
+        );
+        $paths = array_filter(
+            $paths,
+            fn (string $path): bool => !$this->matchesAnyPattern(basename($path), $exclude)
+        );
+        $paths = array_filter(
+            $paths,
+            fn (string $path): bool => $this->matchesAnyPattern(basename($path), $patterns)
+        );
 
-            if (str_starts_with($name, '.')) {
-                continue;
-            }
-
-            if ($this->matchesAnyPattern($name, $exclude)) {
-                continue;
-            }
-
-            if ($this->matchesAnyPattern($name, $patterns)) {
-                $files[] = realpath($path) ?: $path;
-            }
-        }
+        $files = array_map(static fn (string $path): string => (string) realpath($path), $paths);
 
         sort($files);
 
@@ -104,27 +105,24 @@ trait InteractWithFilesystemTrait
      */
     private function collectFiles(string $directory): array
     {
-        $files = [];
+        $paths = array_keys(iterator_to_array(
+            new FilesystemIterator($directory, FilesystemIterator::SKIP_DOTS)
+        ));
 
-        foreach (scandir($directory) ?: [] as $entry) {
-            if ($entry === '.' || $entry === '..') {
-                continue;
-            }
+        $paths = array_filter($paths, static fn (string $path): bool => !is_link($path));
 
-            $path = $directory . DIRECTORY_SEPARATOR . $entry;
+        $directories = array_values(array_filter($paths, 'is_dir'));
+        $files       = array_values(array_filter(
+            array_filter($paths, static fn (string $path): bool => !is_dir($path)),
+            'is_file'
+        ));
 
-            if (is_link($path)) {
-                continue;
-            }
+        $nested = array_merge(...array_map(
+            fn (string $path): array => $this->collectFiles($path),
+            $directories
+        ));
 
-            if (is_dir($path)) {
-                $files = [...$files, ...$this->collectFiles($path)];
-            } elseif (is_file($path)) {
-                $files[] = $path;
-            }
-        }
-
-        return $files;
+        return array_merge($nested, $files);
     }
 
     /**
@@ -136,12 +134,9 @@ trait InteractWithFilesystemTrait
      */
     private function matchesAnyPattern(string $name, array $patterns): bool
     {
-        foreach ($patterns as $pattern) {
-            if (fnmatch($pattern, $name)) {
-                return true;
-            }
-        }
-
-        return false;
+        return [] !== array_filter(
+            $patterns,
+            static fn (string $pattern): bool => fnmatch($pattern, $name)
+        );
     }
 }
