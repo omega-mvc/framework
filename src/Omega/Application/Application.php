@@ -42,7 +42,10 @@ use Omega\View\Vite;
 use Psr\Container\ContainerExceptionInterface;
 use ReflectionException;
 
+use function array_replace;
+use function array_walk;
 use function file_exists;
+use function is_string;
 
 /**
  * Default Omega application implementation.

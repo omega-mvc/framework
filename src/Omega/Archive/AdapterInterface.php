@@ -2,13 +2,12 @@
 
 /**
  * Part of Omega MVC - Archive Package
- * php version 8.4
  *
- * @link        https://omegamvc.github.io
- * @author      Adriano Giovannini <agisoftt@gmail.com>
- * @copyright   Copyright (c) 2024 - 2025 Adriano Giovannini (https://omegamvc.github.io)
+ * @link      https://omega-mvc.github.io
+ * @author    Adriano Giovannini <agisoftt@gmail.com>
+ * @copyright Copyright (c) 2024 - 2026 Adriano Giovannini (https://omegamvc.github.io)
  * @license   https://www.gnu.org/licenses/gpl-3.0-standalone.html     GPL-3.0-or-later
- * @version     1.0.0
+ * @version   2.0.0
  */
 
 declare(strict_types=1);
@@ -22,13 +21,13 @@ namespace Omega\Archive;
  * It provides methods to open, close, read, write, delete, and manipulate files within an archive.
  * The archive should support checking for the existence of keys and directory management.
  *
- * @category    Omega
- * @package     Archive
- * @link        https://omegamvc.github.io
- * @author      Adriano Giovannini <agisoftt@gmail.com>
- * @copyright   Copyright (c) 2024 - 2025 Adriano Giovannini (https://omegamvc.github.io)
+ * @category  Omega
+ * @package   Archive
+ * @link      https://omega-mvc.github.io
+ * @author    Adriano Giovannini <agisoftt@gmail.com>
+ * @copyright Copyright (c) 2024 - 2026 Adriano Giovannini (https://omegamvc.github.io)
  * @license   https://www.gnu.org/licenses/gpl-3.0-standalone.html     GPL-3.0-or-later
- * @version     1.0.0
+ * @version   2.0.0
  */
 interface AdapterInterface
 {

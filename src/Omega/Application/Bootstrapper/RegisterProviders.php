@@ -27,6 +27,7 @@ use ReflectionException;
 
 use function array_filter;
 use function array_map;
+use function array_unique;
 use function array_values;
 use function is_array;
 use function is_string;
@@ -50,7 +51,7 @@ use function is_subclass_of;
  * @link       https://omega-mvc.github.io
  * @author     Adriano Giovannini <agisoftt@gmail.com>
  * @copyright  Copyright (c) 2025 - 2026 Adriano Giovannini (https://omega-mvc.github.io)
- * @license   https://www.gnu.org/licenses/gpl-3.0-standalone.html     GPL-3.0-or-later
+ * @license    https://www.gnu.org/licenses/gpl-3.0-standalone.html     GPL-3.0-or-later
  * @version    2.0.0
  */
 class RegisterProviders

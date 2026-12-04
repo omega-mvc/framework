@@ -2,13 +2,12 @@
 
 /**
  * Part of Omega MVC - Archive Package
- * php version 8.4
  *
- * @link        https://omegamvc.github.io
- * @author      Adriano Giovannini <agisoftt@gmail.com>
- * @copyright   Copyright (c) 2024 - 2025 Adriano Giovannini. (https://omegamvc.github.io)
+ * @link      https://omegamvc.github.io
+ * @author    Adriano Giovannini <agisoftt@gmail.com>
+ * @copyright Copyright (c) 2024 - 2026 Adriano Giovannini. (https://omegamvc.github.io)
  * @license   https://www.gnu.org/licenses/gpl-3.0-standalone.html     GPL-3.0-or-later
- * @version     1.0.0
+ * @version   2.0.0
  */
 
 declare(strict_types=1);
@@ -34,13 +33,13 @@ use function strlen;
  * is injectable so that the write, delete, and rename paths remain testable even
  * when the environment disables PHAR writes via `phar.readonly=1`.
  *
- * @category    Omega
- * @package     Archive
- * @link        https://omegamvc.github.io
- * @author      Adriano Giovannini <agisoftt@gmail.com>
- * @copyright   Copyright (c) 2024 - 2025 Adriano Giovannini. (https://omegamvc.github.io)
+ * @category  Omega
+ * @package   Archive
+ * @link      https://omegamvc.github.io
+ * @author    Adriano Giovannini <agisoftt@gmail.com>
+ * @copyright Copyright (c) 2024 - 2026 Adriano Giovannini. (https://omegamvc.github.io)
  * @license   https://www.gnu.org/licenses/gpl-3.0-standalone.html     GPL-3.0-or-later
- * @version     1.0.0
+ * @version   2.0.0
  */
 class PharAdapter implements AdapterInterface
 {

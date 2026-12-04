@@ -15,27 +15,29 @@ declare(strict_types=1);
 namespace Omega\Application;
 
 use Exception;
+use LogicException;
 use Omega\Config\ConfigRepository;
 use Omega\Container\AbstractServiceProvider;
 use Omega\Container\Container;
-use Omega\Container\ContainerInterface;
 use Omega\Container\Exceptions\BindingResolutionException;
 use Omega\Container\Exceptions\CircularAliasException;
 use Omega\Container\Exceptions\EntryNotFoundException;
-use Omega\Http\Exceptions\HttpException;
-use Omega\Http\Request;
 use Omega\Router\Router;
 use Omega\Facade\AbstractFacade;
+use Omega\Router\RouteServiceProvider;
 use Omega\View\Templator;
-use Omega\View\Vite;
 use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\NotFoundExceptionInterface;
 use ReflectionException;
 
 use function array_filter;
+use function array_map;
 use function array_walk;
 use function count;
 use function in_array;
+use function is_bool;
+use function is_string;
+use function rtrim;
 use function str_replace;
 
 use const DIRECTORY_SEPARATOR;
@@ -105,6 +107,8 @@ abstract class AbstractApplication extends Container implements ApplicationInter
      */
     public function __construct(?string $basePath = null)
     {
+        parent::__construct();
+
         $this->basePath = str_replace('/', DIRECTORY_SEPARATOR, $basePath ?? '');
 
         $this->set('path.base', $this->basePath . DIRECTORY_SEPARATOR);
@@ -171,12 +175,10 @@ abstract class AbstractApplication extends Container implements ApplicationInter
         // The Application instance must be globally available before any container
         // bindings, helpers, or service providers are resolved.
         if (!$this instanceof Application) {
-            throw new \LogicException('The application instance must be a concrete Application.');
+            throw new LogicException('The application instance must be a concrete Application.');
         }
 
-        if (Application::$app !== null) {
-            Application::$app->flush();
-        }
+        Application::$app?->flush();
 
         Application::$app = $this;
 
@@ -388,6 +390,10 @@ abstract class AbstractApplication extends Container implements ApplicationInter
      * is handled by DatabaseManager::resetConnectionsForRequest().
      *
      * @return void
+     * @throws BindingResolutionException Thrown when resolving a binding fails.
+     * @throws CircularAliasException Thrown when alias resolution loops recursively.
+     * @throws EntryNotFoundException Thrown when no entry exists for the identifier.
+     * @throws ReflectionException Thrown when the requested class or interface cannot be reflected.
      */
     public function resetForRequest(): void
     {
@@ -424,10 +430,14 @@ abstract class AbstractApplication extends Container implements ApplicationInter
      * (re-executes each time) while the cron schedule is loaded only once.
      *
      * @return void
+     * @throws BindingResolutionException Thrown when resolving a binding fails.
+     * @throws CircularAliasException Thrown when alias resolution loops recursively.
+     * @throws EntryNotFoundException Thrown when no entry exists for the identifier.
+     * @throws ReflectionException Thrown when the requested class or interface cannot be reflected.
      */
     protected function bootRoutes(): void
     {
-        $provider = new \Omega\Router\RouteServiceProvider($this);
+        $provider = new RouteServiceProvider($this);
         $provider->registerWebRoutes();
     }
 
@@ -542,12 +552,6 @@ abstract class AbstractApplication extends Container implements ApplicationInter
 
     /**
      * {@inheritdoc}
-     *
-     * @throws BindingResolutionException Thrown when resolving a binding fails.
-     * @throws CircularAliasException Thrown when alias resolution loops recursively.
-     * @throws ContainerExceptionInterface Thrown on general container errors, e.g., service not retrievable.
-     * @throws EntryNotFoundException Thrown when no entry exists for the identifier.
-     * @throws ReflectionException Thrown when the requested class or interface cannot be reflected.
      */
     public function getApplicationCachePath(): string
     {

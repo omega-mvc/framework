@@ -157,7 +157,7 @@ function is_production(): bool
  * Possible return values:
  * - 'windows'
  * - 'linux'
- * - 'mac'
+ * - 'Mac'
  * - 'bsd'
  * - 'solaris'
  * - 'unknown'
