@@ -7,6 +7,7 @@ namespace Tests\Console\Commands;
 use Omega\Application\Application;
 use Omega\Console\Commands\MakeMigrationCommand;
 use PHPUnit\Framework\Attributes\CoversClass;
+use ReflectionMethod;
 use RuntimeException;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\CommandTester;
@@ -75,6 +76,14 @@ final class MakeMigrationCommandTest extends TestCase
         $command->app = $app;
 
         (new CommandTester($command))->run(['name' => ''], ['']);
+    }
+
+    public function testTreatsNonStringNamesAsEmpty(): void
+    {
+        $method = new ReflectionMethod(MakeMigrationCommand::class, 'resolveName');
+
+        $this->assertSame('', $method->invoke(new MakeMigrationCommand(), 123));
+        $this->assertSame('Users', $method->invoke(new MakeMigrationCommand(), 'Users'));
     }
 
     public function testFailsWhenThePathMigrationsBindingIsNotAString(): void
@@ -170,6 +179,35 @@ final class MakeMigrationCommandTest extends TestCase
         $result = (new CommandTester($command))->run(['name' => 'CreateUsersTable']);
 
         restore_error_handler();
+
+        $this->assertSame(Command::FAILURE, $result->statusCode);
+        $this->assertStringContainsString("Can't create migration file in:", $result->getDisplay());
+
+        $app->flush();
+    }
+
+    public function testFailsWhenTheMigrationDirectoryIsNotWritable(): void
+    {
+        $base = sys_get_temp_dir() . '/omegamig-' . bin2hex(random_bytes(4));
+        mkdir($base, 0777, true);
+
+        $dir = $base . '/migrations/';
+        mkdir($dir, 0777, true);
+        chmod($dir, 0000);
+
+        $app = new Application($base);
+        $app->set('path.migrations', $dir);
+
+        $command = new MakeMigrationCommand();
+        $command->app = $app;
+
+        set_error_handler(static fn (int $severity, string $message): bool => true);
+
+        $result = (new CommandTester($command))->run(['name' => 'CreateUsersTable']);
+
+        restore_error_handler();
+
+        chmod($dir, 0777);
 
         $this->assertSame(Command::FAILURE, $result->statusCode);
         $this->assertStringContainsString("Can't create migration file in:", $result->getDisplay());

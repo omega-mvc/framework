@@ -47,17 +47,10 @@ final class DatabaseCreateCommand extends AbstractMigration
     public function __invoke(): int
     {
         $interact = $this->getOption('no-interact');
-        $force    = $this->getOption('force');
         $dbName   = $this->getDatabaseName();
 
-        if (!$interact) {
-            if (!$this->runInDev() && !$force) {
-                $this->io->warning("The application is in PRODUCTION.");
-                if (!$this->io->confirm("Are you sure you want to create the database `$dbName`?", false)) {
-                    $this->io->note("Operation aborted.");
-                    return self::INVALID;
-                }
-            }
+        if (!$this->confirmCreation((bool) $interact, $dbName)) {
+            return self::INVALID;
         }
 
         $this->io->writeln("<info>Creating database `{$dbName}`...</info>");
@@ -81,5 +74,27 @@ final class DatabaseCreateCommand extends AbstractMigration
         $this->io->error("Cannot create database `{$dbName}`");
 
         return self::FAILURE;
+    }
+
+    /**
+     * @throws Exception Thrown if reading input from STDIN fails during the confirmation prompt.
+     */
+    private function confirmCreation(bool $interact, string $dbName): bool
+    {
+        if ($interact) {
+            return true;
+        }
+
+        if ($this->runInDev()) {
+            return true;
+        }
+
+        $this->io->warning("The application is in PRODUCTION.");
+        if (!$this->io->confirm("Are you sure you want to create the database `$dbName`?", false)) {
+            $this->io->note("Operation aborted.");
+            return false;
+        }
+
+        return true;
     }
 }

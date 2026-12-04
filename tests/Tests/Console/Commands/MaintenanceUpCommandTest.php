@@ -55,6 +55,26 @@ final class MaintenanceUpCommandTest extends TestCase
         $app->flush();
     }
 
+    public function testSucceedsWhenTheDownFileIsAbsent(): void
+    {
+        $base = sys_get_temp_dir() . '/omegamu-' . bin2hex(random_bytes(4));
+        $appDir = $base . '/storage/app' . DIRECTORY_SEPARATOR;
+        mkdir($appDir, 0777, true);
+        touch($appDir . 'maintenance.php');
+
+        $app = new Application($base);
+        $command = new MaintenanceUpCommand();
+        $command->app = $app;
+
+        $result = (new CommandTester($command))->run([]);
+
+        $this->assertSame(Command::SUCCESS, $result->statusCode);
+        $this->assertStringContainsString('Application is now live.', $result->getDisplay());
+        $this->assertFileDoesNotExist($appDir . 'maintenance.php');
+
+        $app->flush();
+    }
+
     public function testReportsAnErrorWhenTheStoragePathIsNotAString(): void
     {
         $base = sys_get_temp_dir() . '/omegamu-' . bin2hex(random_bytes(4));

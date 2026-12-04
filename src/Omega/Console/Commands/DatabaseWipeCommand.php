@@ -42,18 +42,10 @@ final class DatabaseWipeCommand extends AbstractMigration
     public function __invoke(): int
     {
         $interact = $this->getOption('no-interact');
-        $force    = $this->getOption('force');
         $dbName   = $this->getDatabaseName();
-        $message  = "Do you want to drop database `{$dbName}`?";
 
-        if (!$interact) {
-            if (!$this->runInDev() && !$force) {
-                $this->io->warning("The application is in PRODUCTION.");
-                if (!$this->io->confirm("Are you sure you want to drop the database `{$dbName}`?", false)) {
-                    $this->io->note("Operation aborted.");
-                    return self::INVALID;
-                }
-            }
+        if (!$this->confirmDrop((bool) $interact, $dbName)) {
+            return self::INVALID;
         }
 
         if (!$this->databaseExists($dbName)) {
@@ -72,5 +64,32 @@ final class DatabaseWipeCommand extends AbstractMigration
 
         $this->io->error("Cannot drop database `{$dbName}`");
         return self::FAILURE;
+    }
+
+    /**
+     * Confirm that the target database may be dropped.
+     *
+     * @param bool $interact Whether confirmation prompts are disabled.
+     * @param string $dbName Name of the database to drop.
+     * @return bool True when the operation may proceed.
+     * @throws Exception Thrown if reading input from STDIN fails during confirmation.
+     */
+    private function confirmDrop(bool $interact, string $dbName): bool
+    {
+        if ($interact) {
+            return true;
+        }
+
+        if ($this->runInDev()) {
+            return true;
+        }
+
+        $this->io->warning("The application is in PRODUCTION.");
+        if (!$this->io->confirm("Are you sure you want to drop the database `{$dbName}`?", false)) {
+            $this->io->note("Operation aborted.");
+            return false;
+        }
+
+        return true;
     }
 }

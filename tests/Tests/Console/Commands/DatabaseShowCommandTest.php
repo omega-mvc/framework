@@ -33,6 +33,7 @@ final class DatabaseShowCommandTest extends TestCase
         $connection->whenQueryContains('information_schema.tables', [
             ['table_name' => 'users', 'create_time' => '2026-01-01 12:00:00', 'size' => '3'],
             ['table_name' => 'posts', 'create_time' => '2026-01-02 12:00:00', 'size' => '8'],
+            ['table_name' => 42, 'create_time' => null, 'size' => ['unknown']],
         ]);
         $app->set('database', $connection);
 
@@ -116,6 +117,8 @@ final class DatabaseShowCommandTest extends TestCase
         $connection->whenQueryContains('INFORMATION_SCHEMA.COLUMNS', [
             ['COLUMN_NAME' => 'id', 'COLUMN_TYPE' => 'int(11)', 'COLUMN_KEY' => 'PRI', 'IS_NULLABLE' => 'NO'],
             ['COLUMN_NAME' => 'name', 'COLUMN_TYPE' => 'varchar(255)', 'COLUMN_KEY' => null, 'IS_NULLABLE' => 'YES'],
+            ['COLUMN_NAME' => 'flag', 'COLUMN_TYPE' => 'tinyint(1)', 'COLUMN_KEY' => 'PRI', 'IS_NULLABLE' => 'YES'],
+            ['COLUMN_NAME' => null, 'COLUMN_TYPE' => null],
         ]);
         $app->set('database', $connection);
 
@@ -136,6 +139,7 @@ final class DatabaseShowCommandTest extends TestCase
         $this->assertStringContainsString('name', $display);
         $this->assertStringContainsString('varchar(255)', $display);
         $this->assertStringContainsString('nullable', $display);
+        $this->assertStringContainsString('tinyint(1)', $display);
 
         $app->flush();
     }

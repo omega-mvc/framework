@@ -19,6 +19,7 @@ use Symfony\Component\Console\Input\InputOption;
 
 use function array_filter;
 use function array_values;
+use function array_walk;
 use function is_array;
 use function is_string;
 use function method_exists;
@@ -56,26 +57,55 @@ final class CacheClearCommand extends AbstractCommand
         $clearAll = (bool) $this->getOption('all');
         $specificDrivers = $this->getOption('drivers');
 
-        if ($clearAll && !empty($specificDrivers)) {
-            $this->io->warning("'--all' overrides '--drivers': clearing all registered drivers.");
-        }
+        $this->warnOnOverride($clearAll, $specificDrivers);
 
-        $driversToClear = [];
-
-        if ($clearAll) {
-            $driversToClear = $cache->getDriverNames();
-        } elseif (is_array($specificDrivers)) {
-            $driversToClear = array_values(array_filter(
-                $specificDrivers,
-                static fn (mixed $driver): bool => is_string($driver) && '' !== $driver
-            ));
-        }
+        $driversToClear = $this->driversToClear($cache, $clearAll, $specificDrivers);
 
         if ([] === $driversToClear) {
             return $this->clearDefaultDriver($cache);
         }
 
         return $this->clearDrivers($cache, $driversToClear);
+    }
+
+    /**
+     * Warns when both the all and drivers options are supplied.
+     *
+     * @param mixed $specificDrivers The raw drivers option value.
+     */
+    private function warnOnOverride(bool $clearAll, mixed $specificDrivers): void
+    {
+        if (!$clearAll) {
+            return;
+        }
+
+        if (empty($specificDrivers)) {
+            return;
+        }
+
+        $this->io->warning("'--all' overrides '--drivers': clearing all registered drivers.");
+    }
+
+    /**
+     * Resolves the list of driver names that must be cleared.
+     *
+     * @param mixed $specificDrivers The raw drivers option value.
+     * @return list<string> The driver names to clear.
+     */
+    private function driversToClear(CacheManager $cache, bool $clearAll, mixed $specificDrivers): array
+    {
+        if ($clearAll) {
+            return $cache->getDriverNames();
+        }
+
+        if (!is_array($specificDrivers)) {
+            return [];
+        }
+
+        return array_values(array_filter(
+            $specificDrivers,
+            static fn (mixed $driver): bool => is_string($driver) && '' !== $driver
+        ));
     }
 
     /**
@@ -118,30 +148,62 @@ final class CacheClearCommand extends AbstractCommand
     {
         $failed = false;
 
-        foreach ($drivers as $driverName) {
-            try {
-                $driver = $cache->getDriver($driverName);
-
-                if (method_exists($driver, 'isSupported') && !$driver->isSupported()) {
-                    $this->io->warning("Skipping '{$driverName}' driver: not supported.");
-                    continue;
-                }
-
-                $cleared = $driver->clear();
-
-                if (false === $cleared) {
-                    $this->io->error("Failed to clear '{$driverName}' driver.");
-                    $failed = true;
-                    continue;
-                }
-
-                $this->io->info("Cleared '{$driverName}' driver.");
-            } catch (Exception $e) {
-                $this->io->error("Failed to clear '{$driverName}': " . $e->getMessage());
-                $failed = true;
+        array_walk($drivers, function (string $driverName) use ($cache, &$failed): void {
+            if ($this->clearOneDriver($cache, $driverName)) {
+                return;
             }
-        }
+
+            $failed = true;
+        });
 
         return $failed ? self::FAILURE : self::SUCCESS;
+    }
+
+    /**
+     * Clears a single named driver and reports the outcome.
+     *
+     * @return bool True when the driver was cleared or skipped, false on failure.
+     */
+    private function clearOneDriver(CacheManager $cache, string $driverName): bool
+    {
+        try {
+            $driver = $cache->getDriver($driverName);
+
+            if (!$this->isDriverSupported($driver)) {
+                $this->io->warning("Skipping '{$driverName}' driver: not supported.");
+
+                return true;
+            }
+
+            $cleared = $driver->clear();
+
+            if (false === $cleared) {
+                $this->io->error("Failed to clear '{$driverName}' driver.");
+
+                return false;
+            }
+
+            $this->io->info("Cleared '{$driverName}' driver.");
+
+            return true;
+        } catch (Exception $e) {
+            $this->io->error("Failed to clear '{$driverName}': " . $e->getMessage());
+
+            return false;
+        }
+    }
+
+    /**
+     * Checks whether a driver exposes a working clear operation.
+     *
+     * @param object $driver The resolved cache driver.
+     */
+    private function isDriverSupported(object $driver): bool
+    {
+        if (!method_exists($driver, 'isSupported')) {
+            return true;
+        }
+
+        return (bool) $driver->isSupported();
     }
 }

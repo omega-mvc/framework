@@ -7,11 +7,15 @@ namespace Tests\Console\Commands;
 use ArrayObject;
 use Omega\Application\Application;
 use Omega\Console\Commands\ViewWatchCommand;
+use Omega\Console\Style;
 use Omega\View\Templator;
 use PHPUnit\Framework\Attributes\CoversClass;
+use ReflectionMethod;
 use ReflectionObject;
 use RuntimeException;
 use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Output\BufferedOutput;
 use Symfony\Component\Console\Tester\CommandTester;
 use Tests\Console\Commands\Fixtures\DependencyTemplator;
 use Tests\Console\Commands\Fixtures\FakeTemplator;
@@ -177,5 +181,163 @@ final class ViewWatchCommandTest extends TestCase
         $this->assertContains('/child.view.php', $templator->compiled);
 
         $app->flush();
+    }
+
+    public function testInstallsTheSignalHandlerOnlyWhenSupported(): void
+    {
+        if (!function_exists('pcntl_signal')) {
+            self::markTestSkipped('Requires the pcntl extension.');
+        }
+
+        $command = new ViewWatchCommand();
+
+        $this->callPrivate($command, 'installSignalHandler', true, true);
+        $this->callPrivate($command, 'installSignalHandler', false, false);
+
+        try {
+            $this->callPrivate($command, 'installSignalHandler', false, true);
+
+            $reflection = new ReflectionObject($command);
+            $this->assertFalse($reflection->getProperty('shouldExit')->getValue($command));
+        } finally {
+            pcntl_signal(SIGINT, SIG_DFL);
+        }
+    }
+
+    public function testDispatchesPendingSignalsOnlyWhenSupported(): void
+    {
+        $command = new ViewWatchCommand();
+
+        $this->assertNull($this->callPrivate($command, 'dispatchSignals', false));
+
+        if (function_exists('pcntl_signal_dispatch')) {
+            $this->assertNull($this->callPrivate($command, 'dispatchSignals', true));
+        }
+    }
+
+    public function testIndexesOnlyReadableFiles(): void
+    {
+        $base = sys_get_temp_dir() . '/omegavw-' . bin2hex(random_bytes(4));
+        mkdir($base, 0777, true);
+
+        $existing = $base . '/existing.view.php';
+        $missing = $base . '/missing.view.php';
+
+        file_put_contents($existing, '<p>existing</p>');
+
+        $command = new ViewWatchCommand();
+
+        $this->assertSame(
+            [$existing => filemtime($existing)],
+            $this->callPrivate($command, 'buildIndexes', [$missing, $existing])
+        );
+        $this->assertNull($this->callPrivate($command, 'fileTime', $missing));
+        $this->assertNull($this->callPrivate($command, 'modifiedTime', $missing));
+        $this->assertSame(filemtime($existing), $this->callPrivate($command, 'modifiedTime', $existing));
+    }
+
+    public function testReportsCompilationFailuresWhenTrackingViews(): void
+    {
+        $base = sys_get_temp_dir() . '/omegavw-' . bin2hex(random_bytes(4));
+        mkdir($base, 0777, true);
+
+        $file = $base . '/broken.view.php';
+        file_put_contents($file, '<p>broken</p>');
+
+        $templator = new FakeTemplator();
+        $templator->throw = new RuntimeException('boom');
+
+        $command = new ViewWatchCommand();
+        $this->setProperty($command, 'viewPath', $base);
+        $output = $this->attachIo($command);
+
+        $this->callPrivate($command, 'compileAndTrack', $templator, $file, true);
+        $this->callPrivate($command, 'recompileDependent', $templator, $file);
+        $this->callPrivate($command, 'recompileDependent', $templator, $base . '/missing.view.php');
+
+        $this->assertStringContainsString('Error compiling /broken.view.php: boom', $output->fetch());
+
+        $reflection = new ReflectionObject($command);
+        $this->assertSame([], $reflection->getProperty('dependencies')->getValue($command));
+        $this->assertSame([], $reflection->getProperty('indexes')->getValue($command));
+    }
+
+    public function testPicksUpAddedAndRemovedViews(): void
+    {
+        $base = sys_get_temp_dir() . '/omegavw-' . bin2hex(random_bytes(4));
+        $views = $base . '/views';
+        mkdir($views, 0777, true);
+
+        $existing = $views . '/existing.view.php';
+        $removed = $views . '/removed.view.php';
+        $added = $views . '/added.view.php';
+
+        file_put_contents($existing, '<p>existing</p>');
+        file_put_contents($removed, '<p>removed</p>');
+        file_put_contents($added, '<p>added</p>');
+
+        $templator = new FakeTemplator();
+
+        $command = new ViewWatchCommand();
+        $this->setProperty($command, 'viewPath', $views);
+        $this->setProperty($command, 'indexes', [
+            $existing => filemtime($existing),
+            $removed => filemtime($removed),
+        ]);
+        $output = $this->attachIo($command);
+
+        unlink($removed);
+
+        $this->callPrivate($command, 'refreshIndexes', $templator, '*.php');
+
+        $reflection = new ReflectionObject($command);
+
+        /** @var array<string, int> $indexes */
+        $indexes = $reflection->getProperty('indexes')->getValue($command);
+
+        $this->assertArrayHasKey($existing, $indexes);
+        $this->assertArrayHasKey($added, $indexes);
+        $this->assertArrayNotHasKey($removed, $indexes);
+        $this->assertContains('/added.view.php', $templator->compiled);
+        $this->assertStringNotContainsString('Error compiling', $output->fetch());
+    }
+
+    /**
+     * Invoke a private method of the command.
+     *
+     * @param ViewWatchCommand $command   The command under test.
+     * @param string           $method    Private method name.
+     * @param mixed            ...$arguments Method arguments.
+     * @return mixed Method return value.
+     */
+    private function callPrivate(ViewWatchCommand $command, string $method, mixed ...$arguments): mixed
+    {
+        return (new ReflectionMethod($command, $method))->invoke($command, ...$arguments);
+    }
+
+    /**
+     * Set a private property of the command.
+     *
+     * @param ViewWatchCommand $command The command under test.
+     * @param string           $name    Property name.
+     * @param mixed            $value   Property value.
+     */
+    private function setProperty(ViewWatchCommand $command, string $name, mixed $value): void
+    {
+        (new ReflectionObject($command))->getProperty($name)->setValue($command, $value);
+    }
+
+    /**
+     * Attach a buffered console style to the command.
+     *
+     * @param ViewWatchCommand $command The command under test.
+     * @return BufferedOutput The buffered output used by the style.
+     */
+    private function attachIo(ViewWatchCommand $command): BufferedOutput
+    {
+        $output = new BufferedOutput();
+        $this->setProperty($command, 'io', new Style(new ArrayInput([]), $output));
+
+        return $output;
     }
 }

@@ -7,6 +7,7 @@ namespace Tests\Console\Commands;
 use Omega\Application\Application;
 use Omega\Console\Commands\QueueWorkCommand;
 use Omega\Facade\AbstractFacade;
+use Omega\Queue\Exception\QueueException;
 use Omega\Queue\Facade\Queue;
 use Omega\Queue\Job;
 use Omega\Queue\QueueManager;
@@ -193,5 +194,48 @@ final class QueueWorkCommandTest extends TestCase
         $this->assertCount(1, $adapter->getFailedJobs());
 
         $app->flush();
+    }
+
+    public function testSkipsSignalRegistrationWhenAsyncSignalsAreUnavailable(): void
+    {
+        [$app] = $this->queueWorkApp();
+
+        $command = new QueueWorkCommand();
+        $command->app = $app;
+
+        $previousHandler = pcntl_signal_get_handler(SIGINT);
+
+        try {
+            (new ReflectionClass($command))
+                ->getMethod('registerSignalHandlers')
+                ->invoke($command, false);
+
+            $this->assertSame($previousHandler, pcntl_signal_get_handler(SIGINT));
+            $this->assertFalse(
+                (new ReflectionClass($command))->getProperty('shouldExit')->getValue($command)
+            );
+        } finally {
+            $app->flush();
+        }
+    }
+
+    public function testRejectsNonObjectPayloads(): void
+    {
+        [$app] = $this->queueWorkApp();
+
+        $command = new QueueWorkCommand();
+        $command->app = $app;
+
+        try {
+            (new ReflectionClass($command))
+                ->getMethod('invokePayload')
+                ->invoke($command, 'not-an-object');
+
+            self::fail('Expected a QueueException for a non-object payload.');
+        } catch (QueueException $e) {
+            $this->assertSame('Unserialized job payload is not invokable.', $e->getMessage());
+        } finally {
+            $app->flush();
+        }
     }
 }

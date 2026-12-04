@@ -6,8 +6,10 @@ namespace Tests\Console\Commands;
 
 use Omega\Application\Application;
 use Omega\Console\Commands\MakeModelCommand;
+use Omega\DocBlockGenerator\Generate;
 use Omega\Facade\AbstractFacade;
 use PHPUnit\Framework\Attributes\CoversClass;
+use ReflectionMethod;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\CommandTester;
 use Tests\Console\Commands\Fixtures\ScriptedConnection;
@@ -54,6 +56,34 @@ final class MakeModelCommandTest extends TestCase
         $this->assertStringContainsString('namespace App\\Models;', $content);
         $this->assertStringContainsString('extends Model', $content);
         $this->assertStringContainsString("= 'userprofile'", $content);
+
+        $app->flush();
+    }
+
+    public function testRejectsANonStringNameBeforeValidation(): void
+    {
+        [$app] = $this->makeModelApp();
+
+        $command = new MakeModelCommand();
+        $command->app = $app;
+
+        $method = new ReflectionMethod(MakeModelCommand::class, 'resolveName');
+
+        $this->assertNull($method->invoke($command, 123));
+
+        $app->flush();
+    }
+
+    public function testSkipsNonArrayColumnMetadata(): void
+    {
+        [$app] = $this->makeModelApp();
+
+        $command = new MakeModelCommand();
+        $command->app = $app;
+
+        $method = new ReflectionMethod(MakeModelCommand::class, 'addColumn');
+
+        $this->assertNull($method->invoke($command, new Generate('UserProfile'), 'not-an-array'));
 
         $app->flush();
     }
@@ -163,6 +193,7 @@ final class MakeModelCommandTest extends TestCase
             ->whenQueryContains('INFORMATION_SCHEMA', [
                 ['COLUMN_NAME' => 'id', 'COLUMN_KEY' => 'PRI'],
                 ['COLUMN_NAME' => 'email', 'COLUMN_KEY' => ''],
+                ['COLUMN_NAME' => 'note'],
             ]);
 
         $app->set('database', $connection);
@@ -179,6 +210,7 @@ final class MakeModelCommandTest extends TestCase
         $this->assertStringContainsString('Getting information from table [users]...', $result->getDisplay());
         $this->assertStringContainsString('@property mixed $id', $content);
         $this->assertStringContainsString('@property mixed $email', $content);
+        $this->assertStringContainsString('@property mixed $note', $content);
         $this->assertStringContainsString("= 'users'", $content);
         $this->assertStringContainsString("= 'id'", $content);
 

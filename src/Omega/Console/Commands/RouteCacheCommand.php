@@ -7,11 +7,14 @@ namespace Omega\Console\Commands;
 use Closure;
 use Omega\Console\AbstractCommand;
 use Omega\Console\Attribute\AsCommand;
+use Omega\Router\Route;
 use Omega\Router\Router;
 use Omega\SerializableClosure\UnsignedSerializableClosure;
 use Symfony\Component\Console\Input\InputOption;
 use Throwable;
 
+use function array_map;
+use function array_walk;
 use function file_put_contents;
 use function in_array;
 use function is_array;
@@ -52,49 +55,22 @@ class RouteCacheCommand extends AbstractCommand
                 return self::FAILURE;
             }
 
-            $requiredFiles = [];
-
-            foreach ($files as $file) {
-                if (!is_string($file)) {
-                    continue;
-                }
-
-                $path = $basePath . $file;
-
-                if (!is_file($path)) {
-                    $io->error("Route file can't be loaded: '$file'");
-                    return self::FAILURE;
-                }
-
-                if (in_array($path, $requiredFiles, true)) {
-                    continue;
-                }
-
-                try {
-                    require $path;
-                } catch (Throwable $e) {
-                    $io->error('Failed to load route file: ' . $e->getMessage());
-                    return self::FAILURE;
-                }
-
-                $requiredFiles[] = $path;
+            if (!$this->requireRouteFiles($files, $basePath)) {
+                return self::FAILURE;
             }
         }
 
-        $routes = [];
-        foreach ($router->getRoutesRaw() as $route) {
-            $routes[] = [
+        $routes = array_map(function (Route $route): array {
+            return [
                 'method'     => $route['method'],
-                'uri'        => $route['uri'] ?? null,
-                'expression' => $route['expression'] ?? null,
-                'function'   => $route['function'] instanceof Closure
-                    ? serialize(new UnsignedSerializableClosure($route['function']))
-                    : $route['function'],
-                'middleware' => $route['middleware'] ?? null,
-                'name'       => $route['name'] ?? null,
-                'patterns'   => $route['patterns'] ?? [],
+                'uri'        => $this->routeValue($route, 'uri'),
+                'expression' => $this->routeValue($route, 'expression'),
+                'function'   => $this->serializeFunction($route['function']),
+                'middleware' => $this->routeValue($route, 'middleware'),
+                'name'       => $this->routeValue($route, 'name'),
+                'patterns'   => $this->routeValue($route, 'patterns', []),
             ];
-        }
+        }, $router->getRoutesRaw());
 
         if (empty($routes)) {
             $io->warning('No routes to cache.');
@@ -111,5 +87,71 @@ class RouteCacheCommand extends AbstractCommand
 
         $io->error('Failed to build route cache.');
         return self::FAILURE;
+    }
+
+    /**
+     * @param array<mixed> $files
+     */
+    private function requireRouteFiles(array $files, string $basePath): bool
+    {
+        $requiredFiles = [];
+        $success = true;
+
+        array_walk($files, function (mixed $file) use ($basePath, &$requiredFiles, &$success): void {
+            if (!is_string($file)) {
+                return;
+            }
+
+            $path = $basePath . $file;
+
+            if (!is_file($path)) {
+                $this->io->error("Route file can't be loaded: '$file'");
+                $success = false;
+                return;
+            }
+
+            if (in_array($path, $requiredFiles, true)) {
+                return;
+            }
+
+            if (!$this->loadRouteFile($path)) {
+                $success = false;
+                return;
+            }
+
+            $requiredFiles[] = $path;
+        });
+
+        return $success;
+    }
+
+    private function loadRouteFile(string $path): bool
+    {
+        try {
+            require $path;
+        } catch (Throwable $e) {
+            $this->io->error('Failed to load route file: ' . $e->getMessage());
+            return false;
+        }
+
+        return true;
+    }
+
+    private function routeValue(Route $route, string $key, mixed $default = null): mixed
+    {
+        if (!isset($route[$key])) {
+            return $default;
+        }
+
+        return $route[$key];
+    }
+
+    private function serializeFunction(mixed $function): mixed
+    {
+        if ($function instanceof Closure) {
+            return serialize(new UnsignedSerializableClosure($function));
+        }
+
+        return $function;
     }
 }

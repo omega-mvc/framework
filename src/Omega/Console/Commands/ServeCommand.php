@@ -61,42 +61,19 @@ final class ServeCommand extends AbstractCommand
      */
     private function launchServer(string $host, int $port, bool $expose): void
     {
-        $address = $expose ? '0.0.0.0' : $host;
+        [$address, $local] = $this->serverAddresses($host, $expose);
 
         $this->io->title('Server running at:');
 
-        $this->io->writeln(sprintf('Local:   <info>http://%s:%d</info>', $expose ? '127.0.0.1' : $address, $port));
+        $this->io->writeln(sprintf('Local:   <info>http://%s:%d</info>', $local, $port));
 
-        if ($expose) {
-            $hostname = gethostname();
-            $this->io->writeln(sprintf(
-                'Network: <info>http://%s:%d</info>',
-                $hostname !== false ? $hostname : '127.0.0.1',
-                $port
-            ));
-        }
+        $this->printNetworkLine($expose, $port);
 
         $this->io->newLine(2);
         $this->io->writeln('Press <comment>ctrl+c</comment> to stop the server');
         $this->io->info('Server running...');
 
-        // Use pcntl signals if the OS is not Windows
-        if (os_detect() !== 'windows' && function_exists('pcntl_async_signals')) {
-            pcntl_async_signals(true);
-            pcntl_signal(SIGINT, function (): void {
-                // @codeCoverageIgnoreStart
-                $this->io->warning('Server stopped by user');
-                exit(self::SUCCESS);
-                // @codeCoverageIgnoreEnd
-            });
-
-            pcntl_signal(SIGTERM, function (): void {
-                // @codeCoverageIgnoreStart
-                $this->io->warning('Server stopped');
-                exit(self::SUCCESS);
-                // @codeCoverageIgnoreEnd
-            });
-        }
+        $this->registerSignalHandlers(os_detect(), function_exists('pcntl_async_signals'));
 
         $publicPath = $this->app->get('path.public');
         if (!is_string($publicPath)) {
@@ -108,5 +85,65 @@ final class ServeCommand extends AbstractCommand
             'php -dxdebug.mode=off -S ' . $address . ':' . $port
             . ' -t ' . escapeshellarg($publicPath)
         );
+    }
+
+    /**
+     * @return array{string, string}
+     */
+    private function serverAddresses(string $host, bool $expose): array
+    {
+        if ($expose) {
+            return ['0.0.0.0', '127.0.0.1'];
+        }
+
+        return [$host, $host];
+    }
+
+    private function printNetworkLine(bool $expose, int $port): void
+    {
+        if (!$expose) {
+            return;
+        }
+
+        $this->io->writeln(sprintf(
+            'Network: <info>http://%s:%d</info>',
+            $this->networkHost(gethostname()),
+            $port
+        ));
+    }
+
+    private function networkHost(string|false $hostname): string
+    {
+        if ($hostname === false) {
+            return '127.0.0.1';
+        }
+
+        return $hostname;
+    }
+
+    private function registerSignalHandlers(string $osFamily, bool $hasAsyncSignals): void
+    {
+        if ($osFamily === 'windows') {
+            return;
+        }
+
+        if (!$hasAsyncSignals) {
+            return;
+        }
+
+        pcntl_async_signals(true);
+        pcntl_signal(SIGINT, function (): void {
+            // @codeCoverageIgnoreStart
+            $this->io->warning('Server stopped by user');
+            exit(self::SUCCESS);
+            // @codeCoverageIgnoreEnd
+        });
+
+        pcntl_signal(SIGTERM, function (): void {
+            // @codeCoverageIgnoreStart
+            $this->io->warning('Server stopped');
+            exit(self::SUCCESS);
+            // @codeCoverageIgnoreEnd
+        });
     }
 }

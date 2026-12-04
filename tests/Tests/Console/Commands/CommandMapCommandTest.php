@@ -6,8 +6,13 @@ namespace Tests\Console\Commands;
 
 use Omega\Application\Application;
 use Omega\Console\Commands\CommandMapCommand;
+use Omega\Console\Style;
 use PHPUnit\Framework\Attributes\CoversClass;
+use ReflectionMethod;
+use ReflectionObject;
 use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Output\BufferedOutput;
 use Symfony\Component\Console\Tester\CommandTester;
 use Tests\TestCase;
 
@@ -120,5 +125,84 @@ final class CommandMapCommandTest extends TestCase
         $this->assertStringContainsString("Failed to write cache file at: {$cachePath}", $result->getDisplay());
 
         $app->flush();
+    }
+
+    public function testBuildsNoShortNamesWhenThereAreNoCommands(): void
+    {
+        $command = $this->commandWithIo();
+
+        $this->assertSame([], $this->callMethod($command, 'buildClassShortNames', []));
+    }
+
+    public function testBuildsTheShortNameForASingleCommand(): void
+    {
+        $command = $this->commandWithIo();
+
+        $this->assertSame(
+            [CommandMapCommand::class => 'CommandMapCommand'],
+            $this->callMethod($command, 'buildClassShortNames', ['command:map' => CommandMapCommand::class])
+        );
+    }
+
+    public function testAllowsTheSameClassDiscoveredUnderSeveralNames(): void
+    {
+        $command = $this->commandWithIo();
+
+        $this->assertSame(
+            [CommandMapCommand::class => 'CommandMapCommand'],
+            $this->callMethod($command, 'buildClassShortNames', [
+                'command:map'    => CommandMapCommand::class,
+                'command:map:do' => CommandMapCommand::class,
+            ])
+        );
+    }
+
+    public function testRejectsCollidingShortNamesFromDifferentClasses(): void
+    {
+        require_once __DIR__ . '/Fixtures/MakeCommand.php';
+
+        $command = $this->commandWithIo();
+
+        $appMakeCommand = 'App\\Console\\Commands\\MakeCommand';
+
+        $result = $this->callMethod($command, 'buildClassShortNames', [
+            'make:command' => \Omega\Console\Commands\MakeCommand::class,
+            'app:make'     => $appMakeCommand,
+        ]);
+
+        $this->assertNull($result);
+    }
+
+    /**
+     * Build a command with the input, output, and style bindings set.
+     *
+     * @return CommandMapCommand The prepared command.
+     */
+    private function commandWithIo(): CommandMapCommand
+    {
+        $command = new CommandMapCommand();
+
+        $input = new ArrayInput([]);
+        $output = new BufferedOutput();
+
+        $properties = new ReflectionObject($command);
+        $properties->getProperty('input')->setValue($command, $input);
+        $properties->getProperty('output')->setValue($command, $output);
+        $properties->getProperty('io')->setValue($command, new Style($input, $output));
+
+        return $command;
+    }
+
+    /**
+     * Invoke a private method on the command.
+     *
+     * @param CommandMapCommand $command The command under test.
+     * @param string $method The method name.
+     * @param mixed ...$arguments The method arguments.
+     * @return mixed The method result.
+     */
+    private function callMethod(CommandMapCommand $command, string $method, mixed ...$arguments): mixed
+    {
+        return (new ReflectionMethod($command, $method))->invoke($command, ...$arguments);
     }
 }

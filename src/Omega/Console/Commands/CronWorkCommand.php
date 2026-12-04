@@ -46,12 +46,7 @@ final class CronWorkCommand extends AbstractCommand
 
         $schedule = Scheduler::add(new Schedule());
 
-        if (os_detect() !== 'windows' && function_exists('pcntl_async_signals')) {
-            pcntl_async_signals(true);
-            pcntl_signal(SIGINT, function (): void {
-                $this->shouldExit = true;
-            });
-        }
+        $this->registerSignalHandlers(os_detect(), function_exists('pcntl_async_signals'));
 
         while (!$this->shouldExit) {
             $now = new Now();
@@ -79,5 +74,28 @@ final class CronWorkCommand extends AbstractCommand
         }
 
         return self::SUCCESS;
+    }
+
+    /**
+     * Register the SIGINT handler when asynchronous signals are supported.
+     *
+     * @param string $osFamily        Normalized OS family reported by os_detect()
+     * @param bool   $hasAsyncSignals Whether pcntl_async_signals() is available
+     * @return void
+     */
+    private function registerSignalHandlers(string $osFamily, bool $hasAsyncSignals): void
+    {
+        if ($osFamily === 'windows') {
+            return;
+        }
+
+        if (!$hasAsyncSignals) {
+            return;
+        }
+
+        pcntl_async_signals(true);
+        pcntl_signal(SIGINT, function (): void {
+            $this->shouldExit = true;
+        });
     }
 }

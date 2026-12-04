@@ -12,11 +12,13 @@ use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputOption;
 use Throwable;
 
+use function array_walk;
 use function file_exists;
 use function file_put_contents;
 use function is_string;
 use function Omega\Application\path;
 use function strtolower;
+use function trim;
 use function ucfirst;
 
 #[AsCommand(
@@ -36,14 +38,12 @@ final class MakeModelCommand extends AbstractMakeCommand
     {
         $this->io->info('Making model file...');
 
-        $name = $this->getArgument('name');
+        $name = $this->resolveName($this->getArgument('name'));
 
-        if (!is_string($name) || trim($name) === '') {
+        if ($name === null) {
             $this->io->error('The "name" argument must be a non-empty string.');
             return self::FAILURE;
         }
-
-        $name = ucfirst($name);
 
         $modelPath = $this->app->get('path.model');
 
@@ -54,9 +54,7 @@ final class MakeModelCommand extends AbstractMakeCommand
 
         $modelLocation = $modelPath . $name . '.php';
 
-        if (file_exists($modelLocation) && !$this->getOption('force')) {
-            $this->io->warning('File already exists.');
-            $this->io->error('Failed to create model file. Use --force to overwrite.');
+        if (!$this->canCreateAt($modelLocation)) {
             return self::FAILURE;
         }
 
@@ -73,34 +71,7 @@ final class MakeModelCommand extends AbstractMakeCommand
         $class->uses(['Omega\Database\Model\Model']);
         $class->extend('Model');
 
-        $primaryKey = 'id';
-        $tableName  = strtolower($name);
-
-        if ($this->getOption('table-name')) {
-            $optionTableName = $this->getOption('table-name');
-            $tableName = is_string($optionTableName) ? $optionTableName : $tableName;
-            $this->io->info("Getting information from table [{$tableName}]...");
-
-            try {
-                $tableInfo = DB::table($tableName)->info();
-
-                foreach ($tableInfo as $column) {
-                    $columnName = $column['COLUMN_NAME'] ?? null;
-
-                    if (!is_string($columnName)) {
-                        continue;
-                    }
-
-                    $class->addComment('@property mixed $' . $columnName);
-
-                    if ('PRI' === ($column['COLUMN_KEY'] ?? '')) {
-                        $primaryKey = $columnName;
-                    }
-                }
-            } catch (Throwable $th) {
-                $this->io->warning("Database warning: " . $th->getMessage());
-            }
-        }
+        [$tableName, $primaryKey] = $this->tableMetadata($class, $name);
 
         $class->addProperty('tableName')
             ->visibility(Property::PROTECTED_)
@@ -121,5 +92,151 @@ final class MakeModelCommand extends AbstractMakeCommand
         $this->io->success("Model [{$displayPath}] created successfully.");
 
         return self::SUCCESS;
+    }
+
+    private function resolveName(mixed $name): ?string
+    {
+        if (!is_string($name)) {
+            return null;
+        }
+
+        if (trim($name) === '') {
+            return null;
+        }
+
+        return ucfirst($name);
+    }
+
+    private function canCreateAt(string $location): bool
+    {
+        if (!file_exists($location)) {
+            return true;
+        }
+
+        if ($this->getOption('force')) {
+            return true;
+        }
+
+        $this->io->warning('File already exists.');
+        $this->io->error('Failed to create model file. Use --force to overwrite.');
+        return false;
+    }
+
+    private function configuredTableName(): ?string
+    {
+        /** @var string|null $option */
+        $option = $this->getOption('table-name');
+
+        if (!$option) {
+            return null;
+        }
+
+        return $option;
+    }
+
+    /**
+     * @return array{0: string, 1: string}
+     */
+    private function tableMetadata(Generate $class, string $name): array
+    {
+        $tableName  = strtolower($name);
+        $primaryKey = 'id';
+
+        $configured = $this->configuredTableName();
+
+        if ($configured === null) {
+            return [$tableName, $primaryKey];
+        }
+
+        $tableName = $configured;
+        $this->io->info("Getting information from table [{$tableName}]...");
+
+        return $this->tableInfoMetadata($class, $tableName, $primaryKey);
+    }
+
+    /**
+     * @return array{0: string, 1: string}
+     */
+    private function tableInfoMetadata(Generate $class, string $tableName, string $primaryKey): array
+    {
+        try {
+            /** @var array<mixed> $tableInfo */
+            $tableInfo = DB::table($tableName)->info();
+        } catch (Throwable $th) {
+            $this->io->warning('Database warning: ' . $th->getMessage());
+            return [$tableName, $primaryKey];
+        }
+
+        return [$tableName, $this->addColumns($class, $tableInfo, $primaryKey)];
+    }
+
+    /**
+     * @param array<mixed> $columns
+     */
+    private function addColumns(Generate $class, array $columns, string $primaryKey): string
+    {
+        array_walk($columns, function (mixed $column) use ($class, &$primaryKey): void {
+            $columnPrimaryKey = $this->addColumn($class, $column);
+
+            if ($columnPrimaryKey === null) {
+                return;
+            }
+
+            $primaryKey = $columnPrimaryKey;
+        });
+
+        return $primaryKey;
+    }
+
+    /**
+     * @param mixed $column
+     */
+    private function addColumn(Generate $class, mixed $column): ?string
+    {
+        if (!is_array($column)) {
+            return null;
+        }
+
+        $columnName = $this->columnName($column);
+
+        if ($columnName === null) {
+            return null;
+        }
+
+        $class->addComment('@property mixed $' . $columnName);
+
+        if ($this->isPrimary($column)) {
+            return $columnName;
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array<mixed> $column
+     */
+    private function columnName(array $column): ?string
+    {
+        $name = $column['COLUMN_NAME'] ?? null;
+
+        if (!is_string($name)) {
+            return null;
+        }
+
+        return $name;
+    }
+
+    /**
+     * @param array<mixed> $column
+     */
+    private function isPrimary(array $column): bool
+    {
+        $key = $column['COLUMN_KEY'] ?? null;
+
+        if (!is_string($key)) {
+            return false;
+        }
+
+        return $key === 'PRI';
     }
 }

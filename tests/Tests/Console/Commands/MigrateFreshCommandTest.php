@@ -310,6 +310,38 @@ final class MigrateFreshCommandTest extends TestCase
         $app->flush();
     }
 
+    public function testSkipsSubdirectoriesAndUnreadableMigrationDirectoriesInDryRun(): void
+    {
+        $base = sys_get_temp_dir() . '/omegafresh-' . bin2hex(random_bytes(4));
+        mkdir($base, 0777, true);
+
+        $dir = $this->freshMigrationsDir($base);
+        mkdir($dir . '/nested', 0777, true);
+
+        $unreadable = $base . '/unreadable-migrations';
+        mkdir($unreadable, 0777, true);
+        chmod($unreadable, 0000);
+
+        $ref = new \ReflectionProperty(MigrateFreshCommand::class, 'vendorPaths');
+        $ref->setValue(null, [$unreadable]);
+
+        $app = new Application($base);
+
+        try {
+            $command = new MigrateFreshCommand();
+            $command->app = $app;
+
+            $result = (new CommandTester($command))->run(['--force' => true, '--dry-run' => true]);
+
+            $this->assertSame(Command::SUCCESS, $result->statusCode);
+            $this->assertStringContainsString('CREATE TABLE users (id INT)', $result->getDisplay());
+        } finally {
+            chmod($unreadable, 0777);
+            $ref->setValue(null, []);
+            $app->flush();
+        }
+    }
+
     public function testSeedsTheDatabaseAfterRunningTheMigrations(): void
     {
         $base = sys_get_temp_dir() . '/omegafresh-' . bin2hex(random_bytes(4));

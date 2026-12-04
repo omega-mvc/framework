@@ -100,6 +100,32 @@ final class DatabaseCreateCommandTest extends TestCase
         $app->flush();
     }
 
+    public function testForceSkipsTheProductionConfirmation(): void
+    {
+        $base = sys_get_temp_dir() . '/omegadb-' . bin2hex(random_bytes(4));
+        mkdir($base, 0777, true);
+
+        $app = new Application($base);
+        $schema = new FakeSchema();
+        $app->set('Schema', $schema);
+
+        AbstractFacade::setFacadeBase($app);
+
+        $command = new DatabaseCreateCommand();
+        $command->app = $app;
+
+        $result = (new CommandTester($command))->run([
+            '--force'   => true,
+            '--database' => 'app_db',
+        ]);
+
+        $this->assertSame(Command::SUCCESS, $result->statusCode);
+        $this->assertStringNotContainsString('The application is in PRODUCTION.', $result->getDisplay());
+        $this->assertSame('app_db', $schema->last->database);
+
+        $app->flush();
+    }
+
     public function testReportsWhenTheDatabaseAlreadyExists(): void
     {
         $base = sys_get_temp_dir() . '/omegadb-' . bin2hex(random_bytes(4));

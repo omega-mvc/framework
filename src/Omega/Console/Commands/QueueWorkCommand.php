@@ -51,48 +51,85 @@ final class QueueWorkCommand extends AbstractCommand
         $this->io->info('Processing jobs from the queue...');
         $this->io->note('Press CTRL+C to stop the worker.');
 
-        if (function_exists('pcntl_async_signals')) {
-            pcntl_async_signals(true);
-            pcntl_signal(SIGINT, function (): void {
-                $this->shouldExit = true;
-            });
-        }
+        $this->registerSignalHandlers(function_exists('pcntl_async_signals'));
 
         while (!$this->shouldExit) {
-            $start = microtime(true);
-            $job = Queue::shift();
-
-            if ($job === null) {
-                sleep(1);
-                continue;
-            }
-
-            $this->io->write(sprintf(
-                '<fg=gray>[%s]</> Processing job #%d from queue "%s"... ',
-                date('Y-m-d H:i:s'),
-                $job->getId(),
-                $job->getQueue(),
-            ));
-
-            try {
-                $payload = $job->getRawBody();
-
-                if (is_object($payload) && method_exists($payload, '__invoke')) {
-                    $payload();
-                } else {
-                    throw new QueueException('Unserialized job payload is not invokable.');
-                }
-
-                Queue::delete($job);
-
-                $executionTime = round((microtime(true) - $start) * 1000, 2);
-                $this->io->writeln("Done! ({$executionTime}ms)");
-            } catch (Throwable $e) {
-                Queue::failed($job, $e);
-                $this->io->writeln("<error>Failed: {$e->getMessage()}</error>");
-            }
+            $this->processNextJob();
         }
 
         return self::SUCCESS;
+    }
+
+    /**
+     * Register the SIGINT handler when asynchronous signals are available.
+     *
+     * @param bool $hasAsyncSignals Whether pcntl_async_signals() is available
+     * @return void
+     */
+    private function registerSignalHandlers(bool $hasAsyncSignals): void
+    {
+        if (!$hasAsyncSignals) {
+            return;
+        }
+
+        pcntl_async_signals(true);
+        pcntl_signal(SIGINT, function (): void {
+            $this->shouldExit = true;
+        });
+    }
+
+    /**
+     * Process the next job from the queue, if any.
+     *
+     * @return void
+     */
+    private function processNextJob(): void
+    {
+        $start = microtime(true);
+        $job   = Queue::shift();
+
+        if ($job === null) {
+            sleep(1);
+            return;
+        }
+
+        $this->io->write(sprintf(
+            '<fg=gray>[%s]</> Processing job #%d from queue "%s"... ',
+            date('Y-m-d H:i:s'),
+            $job->getId(),
+            $job->getQueue(),
+        ));
+
+        try {
+            $this->invokePayload($job->getRawBody());
+
+            Queue::delete($job);
+
+            $executionTime = round((microtime(true) - $start) * 1000, 2);
+            $this->io->writeln("Done! ({$executionTime}ms)");
+        } catch (Throwable $e) {
+            Queue::failed($job, $e);
+            $this->io->writeln("<error>Failed: {$e->getMessage()}</error>");
+        }
+    }
+
+    /**
+     * Invoke an unserialized job payload.
+     *
+     * @param mixed $payload The unserialized payload
+     * @return void
+     * @throws QueueException When the payload cannot be invoked
+     */
+    private function invokePayload(mixed $payload): void
+    {
+        if (!is_object($payload)) {
+            throw new QueueException('Unserialized job payload is not invokable.');
+        }
+
+        if (!method_exists($payload, '__invoke')) {
+            throw new QueueException('Unserialized job payload is not invokable.');
+        }
+
+        $payload();
     }
 }

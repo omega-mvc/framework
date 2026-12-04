@@ -10,6 +10,7 @@ use Omega\Cron\Facade\Schedule as Scheduler;
 use Omega\Cron\Schedule;
 use Omega\Facade\AbstractFacade;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use ReflectionClass;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\CommandTester;
@@ -85,5 +86,44 @@ final class CronWorkCommandTest extends TestCase
         $this->assertStringContainsString('Done! (', $display);
 
         $app->flush();
+    }
+
+    #[DataProvider('unsupportedSignalProvider')]
+    public function testSkipsSignalRegistrationOnUnsupportedPlatforms(
+        string $osFamily,
+        bool $hasAsyncSignals
+    ): void {
+        $base = sys_get_temp_dir() . '/omegacw-' . bin2hex(random_bytes(4));
+        mkdir($base, 0777, true);
+
+        $app = new Application($base);
+        $command = new CronWorkCommand();
+        $command->app = $app;
+
+        $previousHandler = pcntl_signal_get_handler(SIGINT);
+
+        try {
+            (new ReflectionClass($command))
+                ->getMethod('registerSignalHandlers')
+                ->invoke($command, $osFamily, $hasAsyncSignals);
+
+            $this->assertSame($previousHandler, pcntl_signal_get_handler(SIGINT));
+            $this->assertFalse(
+                (new ReflectionClass($command))->getProperty('shouldExit')->getValue($command)
+            );
+        } finally {
+            $app->flush();
+        }
+    }
+
+    /**
+     * @return array<string, array{string, bool}>
+     */
+    public static function unsupportedSignalProvider(): array
+    {
+        return [
+            'windows' => ['windows', true],
+            'without async signals' => ['linux', false],
+        ];
     }
 }

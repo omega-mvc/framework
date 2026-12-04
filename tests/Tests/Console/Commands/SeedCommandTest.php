@@ -61,6 +61,28 @@ final class SeedCommandTest extends TestCase
         $app->flush();
     }
 
+    public function testSkipsTheProductionQuestionInTheDevEnvironment(): void
+    {
+        $base = sys_get_temp_dir() . '/omegaseed-' . bin2hex(random_bytes(4));
+        mkdir($base, 0777, true);
+
+        $app = new Application($base);
+        $app->set('environment', 'dev');
+
+        $command = new SeedCommand();
+        $command->app = $app;
+
+        $result = (new CommandTester($command))->run(['--class' => 'Ghost']);
+
+        $display = $result->getDisplay();
+
+        $this->assertSame(Command::FAILURE, $result->statusCode);
+        $this->assertStringNotContainsString('Running seeder in production? (y/n)', $display);
+        $this->assertStringContainsString('Seeder class [Database\Seeders\Ghost] does not exist.', $display);
+
+        $app->flush();
+    }
+
     public function testSkipsTheProductionQuestionWhenForced(): void
     {
         $base = sys_get_temp_dir() . '/omegaseed-' . bin2hex(random_bytes(4));

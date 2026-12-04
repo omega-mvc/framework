@@ -11,6 +11,7 @@ use Symfony\Component\Console\Helper\ProgressBar;
 use Symfony\Component\Console\Input\InputOption;
 
 use function array_filter;
+use function array_walk;
 use function count;
 use function is_dir;
 use function is_string;
@@ -68,21 +69,23 @@ final class VendorPublishCommand extends AbstractCommand
         $progressBar->setFormat(' %current%/%max% [%bar%] %percent:3s%% -- %message%');
         $progressBar->start();
 
-        foreach ($filtered as $tag => $module) {
-            foreach ($module as $from => $to) {
+        array_walk(
+            $filtered,
+            function (array $module, string $tag) use ($progressBar, $force, &$added): void {
                 $progressBar->setMessage("Publishing resources for tag: <comment>{$tag}</comment>");
 
-                // Qui il metodo del provider rimane import per ora
-                $success = is_dir($from)
-                    ? AbstractServiceProvider::importDir($from, $to, $force)
-                    : AbstractServiceProvider::importFile($from, $to, $force);
+                array_walk(
+                    $module,
+                    function (string $to, string $from) use ($force, &$added): void {
+                        if ($this->publishOne($from, $to, $force)) {
+                            $added++;
+                        }
+                    }
+                );
 
-                if ($success) {
-                    $added++;
-                }
+                $progressBar->advance();
             }
-            $progressBar->advance();
-        }
+        );
 
         $progressBar->finish();
         $this->io->newLine(2);
@@ -90,5 +93,14 @@ final class VendorPublishCommand extends AbstractCommand
         $this->io->info("Done! <fg=yellow>{$added}</> resource(s) have been successfully published.");
 
         return $added;
+    }
+
+    private function publishOne(string $from, string $to, bool $force): bool
+    {
+        if (is_dir($from)) {
+            return AbstractServiceProvider::importDir($from, $to, $force);
+        }
+
+        return AbstractServiceProvider::importFile($from, $to, $force);
     }
 }

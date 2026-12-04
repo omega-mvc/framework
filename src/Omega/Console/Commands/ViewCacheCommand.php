@@ -10,10 +10,12 @@ use Omega\Console\Helpers\SpinnerProgress;
 use Omega\Console\Traits\InteractWithFilesystemTrait;
 use Omega\Text\Str;
 use Omega\View\Templator;
+use RuntimeException;
 use Symfony\Component\Console\Helper\ProgressBar;
 use Symfony\Component\Console\Input\InputOption;
 use Throwable;
 
+use function array_walk;
 use function count;
 use function is_string;
 
@@ -53,18 +55,29 @@ final class ViewCacheCommand extends AbstractCommand
         $progressBar = $this->io->progressBar(count($files), 'Compiling views...');
         $progressBar->start();
 
-        foreach ($files as $file) {
-            $relativeName = Str::replace($file, $viewPath, '');
-            $progressBar->advance();
+        try {
+            array_walk(
+                $files,
+                function (string $file) use ($viewPath, $progressBar, $templator): void {
+                    $relativeName = Str::replace($file, $viewPath, '');
+                    $progressBar->advance();
 
-            try {
-                $templator->compile($relativeName);
-            } catch (Throwable $e) {
-                $progressBar->clear();
-                $this->io->error("Error compiling {$relativeName}: " . $e->getMessage());
+                    try {
+                        $templator->compile($relativeName);
+                    } catch (Throwable $e) {
+                        throw new RuntimeException(
+                            "Error compiling {$relativeName}: " . $e->getMessage(),
+                            0,
+                            $e
+                        );
+                    }
+                }
+            );
+        } catch (RuntimeException $e) {
+            $progressBar->clear();
+            $this->io->error($e->getMessage());
 
-                return self::FAILURE;
-            }
+            return self::FAILURE;
         }
 
         $progressBar->finish();

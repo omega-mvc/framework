@@ -12,6 +12,7 @@ use Symfony\Component\Console\Helper\Helper;
 
 use function array_column;
 use function array_map;
+use function array_walk;
 use function count;
 use function implode;
 use function is_array;
@@ -47,7 +48,7 @@ final class RouteListCommand extends AbstractCommand
         // 2. Compute the width of the left-hand column (methods)
         $maxMethodWidth = $this->getVisibleMaxWidth(array_column($formattedRoutes, 'method'));
 
-        foreach ($formattedRoutes as $route) {
+        array_walk($formattedRoutes, function (array $route) use ($maxMethodWidth): void {
             // Pad the URI to align the method column
             $methodVisibleWidth = $this->getVisibleWidth($route['method']);
             $padding = str_repeat(' ', $maxMethodWidth - $methodVisibleWidth + 1);
@@ -56,7 +57,7 @@ final class RouteListCommand extends AbstractCommand
             $rightSide = $route['name'] ? "<comment>{$route['name']}</comment>" : "";
 
             $this->componentsTwoColumns($leftSide, $rightSide);
-        }
+        });
 
         // 3. Final summary
         $count = count($routes);

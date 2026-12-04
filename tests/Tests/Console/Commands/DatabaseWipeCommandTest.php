@@ -134,6 +134,32 @@ final class DatabaseWipeCommandTest extends TestCase
         $app->flush();
     }
 
+    public function testForceSkipsTheProductionConfirmation(): void
+    {
+        $base = sys_get_temp_dir() . '/omegadw-' . bin2hex(random_bytes(4));
+        mkdir($base, 0777, true);
+
+        $app = new Application($base);
+        $schema = new FakeSchema();
+        $app->set('Schema', $schema);
+        $app->set('dsn.sql', ['driver' => 'mysql']);
+        $app->set(SchemaConnection::class, $conn = new ScriptedSchemaConnection('omega_test'));
+        $conn->whenQueryContains('information_schema.schemata', [['total' => '1']]);
+
+        AbstractFacade::setFacadeBase($app);
+
+        $command = new DatabaseWipeCommand();
+        $command->app = $app;
+
+        $result = (new CommandTester($command))->run(['--force' => true, '--database' => 'omega_test']);
+
+        $this->assertSame(Command::SUCCESS, $result->statusCode);
+        $this->assertStringNotContainsString('The application is in PRODUCTION.', $result->getDisplay());
+        $this->assertSame('omega_test', $schema->last->database);
+
+        $app->flush();
+    }
+
     public function testReportsWhenTheDatabaseCannotBeDropped(): void
     {
         $base = sys_get_temp_dir() . '/omegadw-' . bin2hex(random_bytes(4));

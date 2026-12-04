@@ -104,6 +104,30 @@ final class ViewCacheCommandTest extends TestCase
         $app->flush();
     }
 
+    public function testCompilesEveryFoundViewFileWithTheFallbackPrefix(): void
+    {
+        $base = sys_get_temp_dir() . '/omegavc-' . bin2hex(random_bytes(4));
+        mkdir($base . '/views', 0777, true);
+        file_put_contents($base . '/views/welcome.view.php', '<h1>Welcome</h1>');
+
+        $templator = new FakeTemplator();
+
+        $app = new Application($base);
+        $app->set('path.view', $base . '/views');
+        $app->set(Templator::class, $templator);
+
+        $command = new ViewCacheCommand();
+        $command->app = $app;
+
+        $result = (new CommandTester($command))->run(['--prefix' => ['*.php']]);
+
+        $this->assertSame(Command::SUCCESS, $result->statusCode);
+        $this->assertStringContainsString('View cache built successfully.', $result->getDisplay());
+        $this->assertCount(1, $templator->compiled);
+
+        $app->flush();
+    }
+
     public function testReportsAnErrorWhenAViewFileCannotBeCompiled(): void
     {
         $base = sys_get_temp_dir() . '/omegavc-' . bin2hex(random_bytes(4));

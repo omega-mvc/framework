@@ -16,8 +16,9 @@ declare(strict_types=1);
 
 namespace Omega\Console\Commands;
 
-use DirectoryIterator;
 use Exception;
+use FilesystemIterator;
+use SplFileInfo;
 use Omega\Collection\Collection;
 use Omega\Console\AbstractCommand;
 use Omega\Container\Exceptions\BindingResolutionException;
@@ -32,10 +33,13 @@ use ReflectionException;
 use Symfony\Component\Console\Exception\ExceptionInterface;
 use Throwable;
 
+use function array_key_exists;
+use function array_walk;
 use function is_array;
 use function is_dir;
 use function is_numeric;
 use function is_string;
+use function iterator_to_array;
 use function max;
 use function min;
 use function pathinfo;
@@ -107,14 +111,7 @@ abstract class AbstractMigration extends AbstractCommand
      */
     protected function databaseExists(string $database): bool
     {
-        $dsn = $this->app->get('dsn.sql');
-        $driver = is_array($dsn) && is_string($dsn['driver'] ?? null) ? $dsn['driver'] : 'mysql';
-
-        $sql = match ($driver) {
-            'pgsql'  => 'SELECT COUNT(*) AS total FROM pg_database WHERE datname = ?',
-            'sqlite' => null,
-            default  => 'SELECT COUNT(*) AS total FROM information_schema.schemata WHERE schema_name = ?',
-        };
+        $sql = $this->databaseExistsQuery();
 
         if ($sql === null) {
             return true;
@@ -128,6 +125,37 @@ abstract class AbstractMigration extends AbstractCommand
             ->bind(1, $database)
             ->single();
 
+        return $this->databaseRowExists($row);
+    }
+
+    /**
+     * Build the existence query for the configured database driver.
+     *
+     * @return string|null The query, or null when the database is always present.
+     */
+    private function databaseExistsQuery(): ?string
+    {
+        $dsn = $this->app->get('dsn.sql');
+
+        $driver = is_array($dsn) && is_string($dsn['driver'] ?? null) ? $dsn['driver'] : 'mysql';
+
+        $queries = [
+            'pgsql'  => 'SELECT COUNT(*) AS total FROM pg_database WHERE datname = ?',
+            'sqlite' => null,
+            'mysql'  => 'SELECT COUNT(*) AS total FROM information_schema.schemata WHERE schema_name = ?',
+        ];
+
+        return array_key_exists($driver, $queries) ? $queries[$driver] : $queries['mysql'];
+    }
+
+    /**
+     * Determine whether a database existence row reports a positive total.
+     *
+     * @param mixed $row The row returned by the existence query.
+     * @return bool True when the row reports at least one match.
+     */
+    private function databaseRowExists(mixed $row): bool
+    {
         if (!is_array($row)) {
             return false;
         }
@@ -194,50 +222,112 @@ abstract class AbstractMigration extends AbstractCommand
             return new Collection([]);
         }
 
-        $paths   = [$migrationsPath, ...static::$vendorPaths];
+        /** @var Collection<string, array<string, string|int>> $migrate */
         $migrate = new Collection([]);
 
+        $paths = [$migrationsPath, ...static::$vendorPaths];
+
         foreach ($paths as $dir) {
-            if (!is_dir($dir)) {
-                continue;
-            }
-
-            foreach (new DirectoryIterator($dir) as $file) {
-                if ($file->isDot() || $file->isDir()) {
-                    continue;
-                }
-
-                $migrationName = pathinfo($file->getBasename(), PATHINFO_FILENAME);
-                $hasMigration  = $migrationBatch->has($migrationName);
-
-                $filePath = rtrim($dir, '/') . '/' . $file->getFilename();
-
-                if (false === $hasMigration) {
-                    $migrate->set($migrationName, [
-                        'file_name' => $filePath,
-                        'batch'     => $higher,
-                    ]);
-
-                    if ($register) {
-                        $this->insertMigrationTable([
-                            'migration' => $migrationName,
-                            'batch'     => $higher,
-                        ]);
-                    }
-
-                    continue;
-                }
-
-                if ($migrationBatch->get($migrationName) <= $batch) {
-                    $migrate->set($migrationName, [
-                        'file_name' => $filePath,
-                        'batch'     => $migrationBatch->get($migrationName),
-                    ]);
-                }
-            }
+            $this->collectMigrationsFrom($dir, $migrate, $migrationBatch, $higher, $batch, $register);
         }
 
         return $migrate;
+    }
+
+    /**
+     * Collect the migration files found in a single directory.
+     *
+     * @param string $dir The directory to scan.
+     * @param Collection<string, array<string, string|int>> $migrate The collected migrations.
+     * @param Collection<string, int> $migrationBatch The recorded migration batches.
+     * @param int $higher The next batch number for new migrations.
+     * @param int $batch The batch number to limit the results to.
+     * @param bool $register Whether to register new migrations.
+     * @return void
+     */
+    private function collectMigrationsFrom(
+        string $dir,
+        Collection $migrate,
+        Collection $migrationBatch,
+        int $higher,
+        int $batch,
+        bool $register
+    ): void {
+        if (!is_dir($dir)) {
+            return;
+        }
+
+        /** @var array<int, SplFileInfo> $files */
+        $files = iterator_to_array(new FilesystemIterator($dir, FilesystemIterator::SKIP_DOTS), false);
+
+        array_walk(
+            $files,
+            function (SplFileInfo $file) use ($dir, $migrate, $migrationBatch, $higher, $batch, $register): void {
+                if ($file->isDir()) {
+                    return;
+                }
+
+                $this->collectMigrationFile(
+                    $file,
+                    $dir,
+                    $migrate,
+                    $migrationBatch,
+                    $higher,
+                    $batch,
+                    $register
+                );
+            }
+        );
+    }
+
+    /**
+     * Collect a single migration file when it should be migrated.
+     *
+     * @param SplFileInfo $file The file to inspect.
+     * @param string $dir The directory containing the file.
+     * @param Collection<string, array<string, string|int>> $migrate The collected migrations.
+     * @param Collection<string, int> $migrationBatch The recorded migration batches.
+     * @param int $higher The next batch number for new migrations.
+     * @param int $batch The batch number to limit the results to.
+     * @param bool $register Whether to register new migrations.
+     * @return void
+     */
+    private function collectMigrationFile(
+        SplFileInfo $file,
+        string $dir,
+        Collection $migrate,
+        Collection $migrationBatch,
+        int $higher,
+        int $batch,
+        bool $register
+    ): void {
+        $migrationName = pathinfo($file->getBasename(), PATHINFO_FILENAME);
+        $filePath = rtrim($dir, '/') . '/' . $file->getFilename();
+
+        if (false === $migrationBatch->has($migrationName)) {
+            $migrate->set($migrationName, [
+                'file_name' => $filePath,
+                'batch'     => $higher,
+            ]);
+
+            if ($register) {
+                $this->insertMigrationTable([
+                    'migration' => $migrationName,
+                    'batch'     => $higher,
+                ]);
+            }
+
+            return;
+        }
+
+        $migrationBatchValue = $migrationBatch->get($migrationName);
+
+        if ($migrationBatchValue <= $batch) {
+            $migrate->set($migrationName, [
+                'file_name' => $filePath,
+                'batch'     => $migrationBatchValue,
+            ]);
+        }
     }
 
     /**
@@ -276,33 +366,60 @@ abstract class AbstractMigration extends AbstractCommand
 
         $this->io->title('Running migrations');
 
-        foreach ($migrate as $key => $val) {
-            $schema = require $val['file_name'];
-            $up = $this->schemaQueries($schema, 'up');
+        $failed = false;
 
-            if ($this->getOption('dry-run')) {
-                $up->each(function (Query $item): bool {
-                    $this->io->writeln("<fg=gray>{$item->__toString()}</>");
-                    $this->io->newLine();
-                    return true;
-                });
-                continue;
+        $migrate->each(function (array $val, int|string $key = '') use (&$failed): bool {
+            if ($this->migrateOne((string) $key, $val)) {
+                return true;
             }
 
-            try {
-                $success = $up->every(fn (Query $item): bool => $item->execute());
-            } catch (Throwable $th) {
-                $this->io->newLine();
-                $this->io->error($th->getMessage());
-                return self::FAILURE;
-            }
+            $failed = true;
 
-            $this->migrationOutputLine($key, $success);
+            return false;
+        });
+
+        if ($failed) {
+            return self::FAILURE;
         }
 
         $this->io->newLine();
 
         return $this->seed();
+    }
+
+    /**
+     * Execute the `up` queries of a single pending migration.
+     *
+     * @param string $key The migration name.
+     * @param array<string, string|int> $val The migration file and batch.
+     * @return bool True to continue with the next migration, false on failure.
+     */
+    private function migrateOne(string $key, array $val): bool
+    {
+        $schema = require $val['file_name'];
+        $up = $this->schemaQueries($schema, 'up');
+
+        if ($this->getOption('dry-run')) {
+            $up->each(function (Query $item): bool {
+                $this->io->writeln("<fg=gray>{$item->__toString()}</>");
+                $this->io->newLine();
+                return true;
+            });
+
+            return true;
+        }
+
+        try {
+            $success = $up->every(fn (Query $item): bool => $item->execute());
+        } catch (Throwable $th) {
+            $this->io->newLine();
+            $this->io->error($th->getMessage());
+            return false;
+        }
+
+        $this->migrationOutputLine($key, $success);
+
+        return true;
     }
 
     /**
@@ -377,44 +494,59 @@ abstract class AbstractMigration extends AbstractCommand
 
         $failed = false;
 
-        foreach ($migrate->sortDesc() as $key => $val) {
-            $schema = require $val['file_name'];
-            $down = $this->schemaQueries($schema, 'down');
-
-            if ($this->getOption('dry-run')) {
-                $down->each(function (Query $item): bool {
-                    $this->io->writeln("<fg=gray>{$item->__toString()}</>");
-                    $this->io->newLine(2);
-                    return true;
-                });
-                continue;
-            }
-
-            try {
-                $success = $down->every(fn (Query $item): bool => $item->execute());
-
-                if ($success) {
-                    $success = $this->deleteMigrationTable((int) $val['batch']);
-                }
-            } catch (Throwable $th) {
-                if (str_contains($th->getMessage(), 'Base table or view not found')) {
-                    $success = true;
-                } else {
-                    $success = false;
-                    $this->io->error($th->getMessage());
-                }
-            }
-
-            if (!$success) {
+        $migrate->sortDesc()->each(function (array $val, int|string $key = '') use (&$failed): bool {
+            if (!$this->rollbackOne((string) $key, $val)) {
                 $failed = true;
             }
 
-            $this->migrationOutputLine($key, $success);
-        }
+            return true;
+        });
 
         $this->io->newLine();
 
         return $failed ? self::FAILURE : self::SUCCESS;
+    }
+
+    /**
+     * Execute the `down` queries of a single migration being rolled back.
+     *
+     * @param string $key The migration name.
+     * @param array<string, string|int> $val The migration file and batch.
+     * @return bool True when the rollback succeeded.
+     */
+    private function rollbackOne(string $key, array $val): bool
+    {
+        $schema = require $val['file_name'];
+        $down = $this->schemaQueries($schema, 'down');
+
+        if ($this->getOption('dry-run')) {
+            $down->each(function (Query $item): bool {
+                $this->io->writeln("<fg=gray>{$item->__toString()}</>");
+                $this->io->newLine(2);
+                return true;
+            });
+
+            return true;
+        }
+
+        try {
+            $success = $down->every(fn (Query $item): bool => $item->execute());
+
+            if ($success) {
+                $success = $this->deleteMigrationTable((int) $val['batch']);
+            }
+        } catch (Throwable $th) {
+            if (str_contains($th->getMessage(), 'Base table or view not found')) {
+                $success = true;
+            } else {
+                $success = false;
+                $this->io->error($th->getMessage());
+            }
+        }
+
+        $this->migrationOutputLine($key, $success);
+
+        return $success;
     }
 
     /**
@@ -462,16 +594,21 @@ abstract class AbstractMigration extends AbstractCommand
      */
     protected function schemaQueries(mixed $schema, string $key): Collection
     {
-        $queries = [];
-
-        /** @var list<mixed> $entries */
-        $entries = is_array($schema) ? ($schema[$key] ?? []) : [];
-
-        foreach ($entries as $entry) {
-            if ($entry instanceof Query) {
-                $queries[] = $entry;
-            }
+        if (!is_array($schema)) {
+            return new Collection([]);
         }
+
+        $entries = $schema[$key] ?? [];
+
+        if (!is_array($entries)) {
+            return new Collection([]);
+        }
+
+        /** @var list<Query> $queries */
+        $queries = array_values(array_filter(
+            $entries,
+            static fn (mixed $entry): bool => $entry instanceof Query
+        ));
 
         return new Collection($queries);
     }

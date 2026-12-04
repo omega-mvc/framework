@@ -9,6 +9,8 @@ use Omega\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Input\InputOption;
 
 use function Omega\Application\slash;
+use function array_keys;
+use function array_map;
 use function is_string;
 
 #[AsCommand(
@@ -114,10 +116,12 @@ final class MaintenanceDownCommand extends AbstractCommand
             'template' => $this->getOption('template'),
         ];
 
-        foreach ($data as $key => $value) {
-            $stub = str_replace('{{ ' . $key . ' }}', var_export($value, true), $stub);
-        }
+        $search = array_map(
+            static fn (mixed $key): string => '{{ ' . (string) $key . ' }}',
+            array_keys($data)
+        );
+        $replace = array_map(static fn (mixed $value): string => var_export($value, true), $data);
 
-        return $stub;
+        return str_replace($search, $replace, $stub);
     }
 }

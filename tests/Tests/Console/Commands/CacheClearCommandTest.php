@@ -8,7 +8,9 @@ use Omega\Application\Application;
 use Omega\Cache\CacheManager;
 use Omega\Console\Commands\CacheClearCommand;
 use PHPUnit\Framework\Attributes\CoversClass;
+use ReflectionMethod;
 use RuntimeException;
+use stdClass;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\CommandTester;
 use Tests\Console\Commands\Fixtures\FakeCache;
@@ -208,6 +210,34 @@ final class CacheClearCommandTest extends TestCase
 
         $this->assertSame(Command::SUCCESS, $result->statusCode);
         $this->assertStringContainsString("Cleared 'file' driver.", $result->getDisplay());
+
+        $app->flush();
+    }
+
+    public function testIgnoresNonArrayDriverOptions(): void
+    {
+        [$app, $cache] = $this->cacheClearApp();
+
+        $command = new CacheClearCommand();
+        $command->app = $app;
+
+        $method = new ReflectionMethod($command, 'driversToClear');
+
+        $this->assertSame([], $method->invoke($command, $cache, false, 'file'));
+
+        $app->flush();
+    }
+
+    public function testTreatsDriversWithoutSupportCheckAsSupported(): void
+    {
+        [$app] = $this->cacheClearApp();
+
+        $command = new CacheClearCommand();
+        $command->app = $app;
+
+        $method = new ReflectionMethod($command, 'isDriverSupported');
+
+        $this->assertTrue($method->invoke($command, new stdClass()));
 
         $app->flush();
     }

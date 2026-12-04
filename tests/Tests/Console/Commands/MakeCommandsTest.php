@@ -280,6 +280,30 @@ final class MakeCommandsTest extends TestCase
         $app->flush();
     }
 
+    public function testReportsAnErrorWhenAFileWithoutTemplateVariablesCannotBeWritten(): void
+    {
+        [$app, $save] = $this->makeCommandApp('path.provider');
+
+        chmod($save, 0555);
+
+        $command = new MakeProviderCommand();
+        $command->app = $app;
+
+        set_error_handler(static fn (int $severity, string $message): bool => true);
+
+        $result = (new CommandTester($command))->run(['name' => 'User']);
+
+        restore_error_handler();
+
+        chmod($save, 0755);
+
+        $this->assertSame(Command::FAILURE, $result->statusCode);
+        $this->assertStringContainsString('Failed to write file', $result->getDisplay());
+        $this->assertFileDoesNotExist($save . '/UserProvider.php');
+
+        $app->flush();
+    }
+
     public function testReportsAnErrorWhenTheFileCannotBeWritten(): void
     {
         [$app, $save] = $this->makeCommandApp();

@@ -17,10 +17,13 @@ use ReflectionException;
 use Symfony\Component\Console\Input\InputOption;
 use Throwable;
 
+use function array_walk;
 use function is_dir;
+use function is_file;
 use function is_string;
 use function pathinfo;
 use function rtrim;
+use function scandir;
 
 #[AsCommand(
     name: 'migrate:fresh',
@@ -77,30 +80,41 @@ final class MigrateFreshCommand extends AbstractMigration
             return $init;
         }
 
-        // run migration
-        $batch   = false;
-        $migrate = $this->baseMigrate($batch)->sort();
-
         $this->io->title('Running migration');
 
-        foreach ($migrate as $key => $val) {
-            $schema = require $val['file_name'];
-            $up     = $this->schemaQueries($schema, 'up');
-
-            try {
-                $success = $up->every(fn (Query $item): bool => $item->execute());
-            } catch (Throwable $th) {
-                $this->io->newLine();
-                $this->io->error($th->getMessage());
-                $success = false;
-            }
-
-            $this->migrationOutputLine($key, $success);
-        }
+        $batch   = false;
+        $migrate = $this->baseMigrate($batch)->sort()->all();
+        array_walk($migrate, fn (array $val, string $key): null => $this->runUpMigration($key, $val));
 
         $this->io->newLine();
 
         return $this->seed();
+    }
+
+    /**
+     * Execute the `up` queries of a single migration and print its status.
+     *
+     * @param string               $key The migration name.
+     * @param array<string, mixed> $val The migration metadata containing `file_name`.
+     *
+     * @return null
+     */
+    private function runUpMigration(string $key, array $val): null
+    {
+        $schema = require $val['file_name'];
+        $up     = $this->schemaQueries($schema, 'up');
+
+        try {
+            $success = $up->every(fn (Query $item): bool => $item->execute());
+        } catch (Throwable $th) {
+            $this->io->newLine();
+            $this->io->error($th->getMessage());
+            $success = false;
+        }
+
+        $this->migrationOutputLine($key, $success);
+
+        return null;
     }
 
     /**
@@ -120,39 +134,103 @@ final class MigrateFreshCommand extends AbstractMigration
             return self::FAILURE;
         }
 
-        $migrate = new Collection([]);
-        $paths   = [$migrationsPath, ...static::$vendorPaths];
-
-        foreach ($paths as $dir) {
-            if (!is_dir($dir)) {
-                continue;
-            }
-
-            foreach (new DirectoryIterator($dir) as $file) {
-                if ($file->isDot() || $file->isDir()) {
-                    continue;
-                }
-
-                $migrate->set(
-                    pathinfo($file->getBasename(), PATHINFO_FILENAME),
-                    rtrim($dir, '/') . '/' . $file->getFilename()
-                );
-            }
-        }
+        $migrate = $this->collectMigrationFiles($migrationsPath);
 
         $this->io->title('Running migration');
 
-        foreach ($migrate->sort() as $key => $filePath) {
-            $schema = require $filePath;
-            $up     = $this->schemaQueries($schema, 'up');
-
-            $up->each(function (Query $item): bool {
-                $this->io->writeln("<fg=gray>{$item->__toString()}</>");
-                $this->io->newLine();
-                return true;
-            });
-        }
+        $sorted = $migrate->sort()->all();
+        array_walk($sorted, fn (string $filePath): null => $this->printMigrationQueries($filePath));
 
         return self::SUCCESS;
+    }
+
+    /**
+     * Collect all migration files from the configured and vendor paths.
+     *
+     * @param string $migrationsPath The primary migrations directory.
+     *
+     * @return Collection<string, string>
+     */
+    private function collectMigrationFiles(string $migrationsPath): Collection
+    {
+        $migrate = new Collection([]);
+        $paths   = [$migrationsPath, ...static::$vendorPaths];
+
+        array_walk($paths, function (string $dir) use ($migrate): void {
+            $this->collectMigrationsFromDirectory($dir, $migrate);
+        });
+
+        return $migrate;
+    }
+
+    /**
+     * Collect migration files from a single directory into the given collection.
+     *
+     * @param string                    $dir     The directory to scan.
+     * @param Collection<string, string> $migrate The collection to populate.
+     */
+    private function collectMigrationsFromDirectory(string $dir, Collection $migrate): void
+    {
+        if (!is_dir($dir)) {
+            return;
+        }
+
+        $entries = @scandir($dir);
+        if ($entries === false) {
+            return;
+        }
+
+        array_walk($entries, function (string $entry) use ($dir, $migrate): void {
+            $this->collectMigrationFile($entry, $dir, $migrate);
+        });
+    }
+
+    /**
+     * Add a single migration file to the collection if it is a valid file.
+     *
+     * @param string                    $entry   The file name.
+     * @param string                    $dir     The containing directory.
+     * @param Collection<string, string> $migrate The collection to populate.
+     */
+    private function collectMigrationFile(string $entry, string $dir, Collection $migrate): void
+    {
+        if ($entry === '.') {
+            return;
+        }
+
+        if ($entry === '..') {
+            return;
+        }
+
+        $filePath = rtrim($dir, '/') . '/' . $entry;
+        if (!is_file($filePath)) {
+            return;
+        }
+
+        $migrate->set(
+            pathinfo($entry, PATHINFO_FILENAME),
+            $filePath
+        );
+    }
+
+    /**
+     * Print the `up` queries of a migration file.
+     *
+     * @param string $filePath The migration file path.
+     *
+     * @return null
+     */
+    private function printMigrationQueries(string $filePath): null
+    {
+        $schema = require $filePath;
+        $up     = $this->schemaQueries($schema, 'up');
+
+        $up->each(function (Query $item): bool {
+            $this->io->writeln("<fg=gray>{$item->__toString()}</>");
+            $this->io->newLine();
+            return true;
+        });
+
+        return null;
     }
 }

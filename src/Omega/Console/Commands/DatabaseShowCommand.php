@@ -19,8 +19,8 @@ use Symfony\Component\Console\Input\InputOption;
 use function array_change_key_case;
 use function array_map;
 use function array_values;
+use function array_walk;
 use function implode;
-use function is_array;
 use function is_string;
 use function str_repeat;
 
@@ -77,12 +77,12 @@ final class DatabaseShowCommand extends AbstractMigration
             return self::INVALID;
         }
 
-        foreach ($tables as $table) {
+        array_walk($tables, function (array $table): void {
             $table = array_change_key_case($table);
 
-            $tableName = is_string($table['table_name'] ?? null) ? $table['table_name'] : '';
-            $tableSize = is_string($table['size'] ?? null) ? $table['size'] : '';
-            $createTime = is_string($table['create_time'] ?? null) ? $table['create_time'] : '';
+            $tableName = $this->stringColumn($table, 'table_name');
+            $tableSize = $this->stringColumn($table, 'size');
+            $createTime = $this->stringColumn($table, 'create_time');
 
             // Colonna Sinistra: Nome Tabella + Dimensione
             $name = "<fg=cyan;options=bold>{$tableName}</>";
@@ -94,7 +94,7 @@ final class DatabaseShowCommand extends AbstractMigration
 
             // Il trait si occupa di calcolare i puntini e allineare tutto
             $this->componentsTwoColumns($leftSide, $rightSide);
-        }
+        });
 
         $this->io->newLine();
 
@@ -124,27 +124,17 @@ final class DatabaseShowCommand extends AbstractMigration
 
         // 1. Calcoliamo la larghezza massima dei nomi delle colonne per l'allineamento
         $columnNames = array_values(array_map(
-            static fn (mixed $column): string => is_string($column['COLUMN_NAME'] ?? null)
-                ? $column['COLUMN_NAME']
-                : '',
+            fn (array $column): string => $this->stringColumn($column, 'COLUMN_NAME'),
             $columns
         ));
         $maxColumnWidth = $this->getVisibleMaxWidth($columnNames);
 
-        foreach ($columns as $column) {
-            $name = is_string($column['COLUMN_NAME'] ?? null) ? $column['COLUMN_NAME'] : '';
-            $columnType = is_string($column['COLUMN_TYPE'] ?? null) ? $column['COLUMN_TYPE'] : '';
+        array_walk($columns, function (array $column) use ($maxColumnWidth): void {
+            $name = $this->stringColumn($column, 'COLUMN_NAME');
+            $columnType = $this->stringColumn($column, 'COLUMN_TYPE');
 
             // 2. Prepariamo gli attributi (Primary, Nullable)
-            $attributes = [];
-            if (($column['COLUMN_KEY'] ?? '') === 'PRI') {
-                $attributes[] = '<fg=yellow;options=bold>primary</>';
-            }
-            if (($column['IS_NULLABLE'] ?? '') === 'YES') {
-                $attributes[] = '<fg=gray>nullable</>';
-            }
-
-            $attrString = !empty($attributes) ? implode(', ', $attributes) : '';
+            $attrString = $this->attributesFor($column);
 
             // 3. Calcoliamo il padding per allineare gli attributi subito dopo il nome
             $nameWidth = $this->getVisibleWidth($name);
@@ -158,10 +148,42 @@ final class DatabaseShowCommand extends AbstractMigration
 
             // Visualizzazione con puntini
             $this->componentsTwoColumns($leftSide, $rightSide);
-        }
+        });
 
         $this->io->newLine();
 
         return self::SUCCESS;
+    }
+
+    /**
+     * @param array<mixed> $row
+     */
+    private function stringColumn(array $row, string $key): string
+    {
+        $value = $row[$key] ?? null;
+
+        if (!is_string($value)) {
+            return '';
+        }
+
+        return $value;
+    }
+
+    /**
+     * @param array<mixed> $column
+     */
+    private function attributesFor(array $column): string
+    {
+        $attributes = [];
+
+        if (($column['COLUMN_KEY'] ?? '') === 'PRI') {
+            $attributes[] = '<fg=yellow;options=bold>primary</>';
+        }
+
+        if (($column['IS_NULLABLE'] ?? '') === 'YES') {
+            $attributes[] = '<fg=gray>nullable</>';
+        }
+
+        return implode(', ', $attributes);
     }
 }

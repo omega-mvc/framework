@@ -9,8 +9,7 @@ use Omega\Console\Attribute\AsCommand;
 use Omega\Console\Traits\InteractWithFilesystemTrait;
 use Symfony\Component\Console\Input\InputOption;
 
-use function count;
-use function is_file;
+use function array_walk;
 use function is_string;
 
 #[AsCommand(
@@ -40,11 +39,14 @@ final class ViewClearCommand extends AbstractCommand
         $files = $this->findFiles($compiledPath, $prefix);
 
         $count = 0;
-        foreach ($files as $file) {
-            if (is_file($file) && @unlink($file)) {
-                $count++;
+        array_walk(
+            $files,
+            function (string $file) use (&$count): void {
+                if (@unlink($file)) {
+                    $count++;
+                }
             }
-        }
+        );
 
         $this->io->info("Cleared {$count} cached files.");
         return self::SUCCESS;

@@ -33,14 +33,38 @@ final class MigrateStatusCommandTest extends TestCase
         $command = new MigrateStatusCommand();
         $command->app = $app;
 
-        $result = (new CommandTester($command))->run([]);
+        $tester = new CommandTester($command);
+        $result = $tester->execute([]);
 
-        $display = $result->getDisplay();
+        $display = $tester->getDisplay();
 
-        $this->assertSame(Command::SUCCESS, $result->statusCode);
+        $this->assertSame(Command::SUCCESS, $result);
         $this->assertStringContainsString('show migration status', $display);
         $this->assertStringContainsString('create_users_table', $display);
         $this->assertStringContainsString('create_posts_table', $display);
+
+        $app->flush();
+    }
+
+    public function testPrintsNothingWhenMigrationTableIsEmpty(): void
+    {
+        ScriptedConnection::resetShared();
+
+        $app = new Application(sys_get_temp_dir() . '/omegastatus-' . bin2hex(random_bytes(4)));
+        $connection = new ScriptedConnection('omega_test');
+        $connection->whenQueryContains('migration', []);
+        $app->set('database', $connection);
+
+        AbstractFacade::setFacadeBase($app);
+
+        $command = new MigrateStatusCommand();
+        $command->app = $app;
+
+        $tester = new CommandTester($command);
+        $result = $tester->execute([]);
+
+        $this->assertSame(Command::SUCCESS, $result);
+        $this->assertStringContainsString('show migration status', $tester->getDisplay());
 
         $app->flush();
     }

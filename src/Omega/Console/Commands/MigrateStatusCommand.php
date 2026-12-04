@@ -6,6 +6,11 @@ namespace Omega\Console\Commands;
 
 use Omega\Console\Attribute\AsCommand;
 
+use function array_walk;
+use function max;
+use function str_repeat;
+use function strlen;
+
 #[AsCommand(
     name: 'migrate:status',
     description: 'Show migration status.'
@@ -22,9 +27,10 @@ final class MigrateStatusCommand extends AbstractMigration
     {
         $this->io->note('show migration status');
 
-        $width = $this->outputWidth();
+        $width  = $this->outputWidth();
+        $rows   = $this->getMigrationTable()->all();
 
-        foreach ($this->getMigrationTable() as $migrationName => $batch) {
+        array_walk($rows, function (int $batch, string $migrationName) use ($width): void {
             $length = strlen($migrationName) + strlen((string) $batch);
 
             $line = $migrationName
@@ -34,7 +40,7 @@ final class MigrateStatusCommand extends AbstractMigration
                 . $batch;
 
             $this->io->text("<fg=default;options=bold>$line</>");
-        }
+        });
 
         return self::SUCCESS; // Symfony-style return
     }

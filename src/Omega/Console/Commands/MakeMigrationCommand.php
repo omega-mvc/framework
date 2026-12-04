@@ -46,9 +46,7 @@ final class MakeMigrationCommand extends AbstractMakeCommand
     {
         $this->io->info('Making migration...');
 
-        $name = $this->getArgument('name');
-
-        $name = is_string($name) ? $name : '';
+        $name = $this->resolveName($this->getArgument('name'));
 
         if (trim($name) === '') {
             $question = new Question('Please fill the table name');
@@ -63,7 +61,7 @@ final class MakeMigrationCommand extends AbstractMakeCommand
             $question->setMaxAttempts(3);
 
             $answer = $this->io->askQuestion($question);
-            $name = is_string($answer) ? $answer : '';
+            $name   = $this->resolveName($answer);
         }
 
         $name = strtolower(trim($name));
@@ -111,6 +109,22 @@ final class MakeMigrationCommand extends AbstractMakeCommand
         $this->io->success("Success! Migration file created: " . basename($fileName));
 
         return self::SUCCESS;
+    }
+
+    /**
+     * Normalize an arbitrary argument or answer into a string name.
+     *
+     * @param mixed $value The raw argument or question answer.
+     *
+     * @return string The normalized value, or an empty string when not a string.
+     */
+    private function resolveName(mixed $value): string
+    {
+        if (!is_string($value)) {
+            return '';
+        }
+
+        return $value;
     }
 
     /**
