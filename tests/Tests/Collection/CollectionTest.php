@@ -1220,8 +1220,11 @@ final class CollectionTest extends TestCase
 
         $result = $coll->flatten(1)->all();
         $this->assertCount(1, $result);
-        $this->assertInstanceOf(Collection::class, $result[0]);
-        $this->assertSame([1, 2, 3], $result[0]->all());
+
+        /** @var Collection<array-key, mixed> $nested */
+        $nested = $result[0];
+        $this->assertInstanceOf(Collection::class, $nested);
+        $this->assertSame([1, 2, 3], $nested->all());
     }
 
     public function testCanFlattenWithScalarValuesDirectly(): void
@@ -1509,8 +1512,11 @@ final class CollectionTest extends TestCase
         ]);
 
         $result1 = $coll->flatten(1)->all();
-        $this->assertInstanceOf(Collection::class, $result1[0]);
-        $this->assertSame([1, 2], $result1[0]->all());
+
+        /** @var Collection<array-key, mixed> $nested */
+        $nested = $result1[0];
+        $this->assertInstanceOf(Collection::class, $nested);
+        $this->assertSame([1, 2], $nested->all());
         $this->assertSame([1, 2], $coll->flatten(2)->all());
     }
 
@@ -1522,8 +1528,11 @@ final class CollectionTest extends TestCase
         ]);
 
         $result1 = $coll->flatten(1)->all();
-        $this->assertInstanceOf(Collection::class, $result1[0]);
-        $this->assertSame([1, 2], $result1[0]->all());
+
+        /** @var Collection<array-key, mixed> $nested */
+        $nested = $result1[0];
+        $this->assertInstanceOf(Collection::class, $nested);
+        $this->assertSame([1, 2], $nested->all());
         $this->assertSame('direct', $result1[1]);
 
         $this->assertSame([1, 2, 'direct'], $coll->flatten(2)->all());

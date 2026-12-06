@@ -484,6 +484,8 @@ final class AbstractMigrationTest extends TestCase
         [$command] = $this->makeCommand($app);
 
         $query = new ScriptedMigrationQuery('SELECT 1');
+
+        /** @var Collection<array-key, mixed> $result */
         $result = $this->callMethod($command, 'schemaQueries', [
             'up'   => [$query, 'not-a-query', new \stdClass()],
             'down' => [],
