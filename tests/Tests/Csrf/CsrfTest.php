@@ -109,6 +109,25 @@ final class CsrfTest extends TestCase
 
     #[Test]
 
+    public function test_generates_a_token_when_the_stored_one_is_empty_or_not_a_string(): void
+    {
+        $this->session->put('_csrf.token', '');
+
+        $empty = $this->csrf->getToken();
+
+        $this->assertSame(1, preg_match('/^[0-9a-f]{64}$/', $empty));
+        $this->assertSame($empty, $this->session->get('_csrf.token'));
+
+        $this->session->put('_csrf.token', 123);
+
+        $scalar = $this->csrf->getToken();
+
+        $this->assertSame(1, preg_match('/^[0-9a-f]{64}$/', $scalar));
+        $this->assertSame($scalar, $this->session->get('_csrf.token'));
+    }
+
+    #[Test]
+
     public function test_exposes_the_token_field_and_token_form_name(): void
     {
         $this->assertSame('_csrf_token', $this->csrf->getTokenField());

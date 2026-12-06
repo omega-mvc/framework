@@ -56,7 +56,7 @@ class Csrf implements CsrfInterface
         $token = $this->session->get($this->getTokenName());
 
         if (!is_string($token) || $token === '') {
-            $token = $this->generateToken();
+            return $this->generateToken();
         }
 
         return $token;
