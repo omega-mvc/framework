@@ -94,28 +94,56 @@ abstract class AbstractConnection implements ConnectionInterface
         $databaseDefaults = $configs['database_name'] ?? $configs['database'] ?? null;
         $userDefault = $configs['user'] ?? $configs['username'] ?? null;
 
-        $options           = [];
-        $configuredOptions = $configs['options'] ?? [];
+        return [
+            'driver'   => self::stringOrDefault($driver, 'mysql'),
+            'host'     => self::stringOrNull($configs['host'] ?? null),
+            'database' => self::stringOrNull($databaseDefaults),
+            'port'     => self::intOrNull($configs['port'] ?? null),
+            'charset'  => self::stringOrNull($configs['charset'] ?? null),
+            'username' => self::stringOrNull($userDefault),
+            'password' => self::stringOrNull($configs['password'] ?? null),
+            'path'     => self::stringOrNull($configs['path'] ?? null),
+            'options'  => self::normalizeOptions($configs['options'] ?? []),
+        ];
+    }
 
-        if (is_array($configuredOptions)) {
-            foreach ($configuredOptions as $key => $value) {
-                if (is_int($key) && (is_int($value) || is_bool($value) || is_string($value))) {
-                    $options[$key] = $value;
-                }
-            }
+    private static function stringOrNull(mixed $value): ?string
+    {
+        return is_string($value) ? $value : null;
+    }
+
+    private static function intOrNull(mixed $value): ?int
+    {
+        return is_int($value) ? $value : null;
+    }
+
+    private static function stringOrDefault(mixed $value, string $default): string
+    {
+        return is_string($value) ? $value : $default;
+    }
+
+    /**
+     * @return array<int, string|int|bool>
+     */
+    private static function normalizeOptions(mixed $configuredOptions): array
+    {
+        if (!is_array($configuredOptions)) {
+            return [];
         }
 
-        return [
-            'driver'   => is_string($driver) ? $driver : 'mysql',
-            'host'     => is_string($configs['host'] ?? null) ? $configs['host'] : null,
-            'database' => is_string($databaseDefaults) ? $databaseDefaults : null,
-            'port'     => is_int($configs['port'] ?? null) ? $configs['port'] : null,
-            'charset'  => is_string($configs['charset'] ?? null) ? $configs['charset'] : null,
-            'username' => is_string($userDefault) ? $userDefault : null,
-            'password' => is_string($configs['password'] ?? null) ? $configs['password'] : null,
-            'path'     => is_string($configs['path'] ?? null) ? $configs['path'] : null,
-            'options'  => $options,
-        ];
+        /** @var array<int, string|int|bool> $options */
+        $options = array_filter(
+            $configuredOptions,
+            static fn (mixed $value, int|string $key): bool => is_int($key) && self::isOptionValue($value),
+            ARRAY_FILTER_USE_BOTH
+        );
+
+        return $options;
+    }
+
+    private static function isOptionValue(mixed $value): bool
+    {
+        return is_int($value) || is_bool($value) || is_string($value);
     }
 
     /**
@@ -322,24 +350,22 @@ abstract class AbstractConnection implements ConnectionInterface
     {
         $this->execute();
 
-        $rows   = $this->statement->fetchAll(PDO::FETCH_ASSOC);
-        $result = [];
+        $rows = $this->statement->fetchAll(PDO::FETCH_ASSOC);
 
-        foreach ($rows as $row) {
-            $normalized = [];
-
-            if (is_array($row)) {
-                foreach ($row as $key => $value) {
-                    if (is_string($key)) {
-                        $normalized[$key] = $value;
-                    }
+        return array_values(array_map(
+            static function (mixed $row): array {
+                if (!is_array($row)) {
+                    return [];
                 }
-            }
 
-            $result[] = $normalized;
-        }
-
-        return $result;
+                return array_filter(
+                    $row,
+                    static fn (int|string $key): bool => is_string($key),
+                    ARRAY_FILTER_USE_KEY
+                );
+            },
+            $rows
+        ));
     }
 
     /**

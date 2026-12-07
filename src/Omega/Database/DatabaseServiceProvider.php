@@ -17,9 +17,14 @@ use Omega\Database\Schema\SchemaConnectionInterface;
 use Psr\Container\ContainerExceptionInterface;
 use ReflectionException;
 
+use function array_filter;
+use function array_map;
 use function is_array;
 use function is_string;
 use function sprintf;
+
+use const ARRAY_FILTER_USE_BOTH;
+use const ARRAY_FILTER_USE_KEY;
 
 class DatabaseServiceProvider extends AbstractServiceProvider
 {
@@ -43,27 +48,25 @@ class DatabaseServiceProvider extends AbstractServiceProvider
         $default         = $configs['db.default'] ?? null;
         $rawConnections  = $configs['db.connections'] ?? [];
 
-        if (!is_string($default) || !is_array($rawConnections) || !isset($rawConnections[$default])) {
+        if (!is_string($default)) {
             throw new InvalidConfigurationException(
-                sprintf('Database connection [%s] not configured.', is_string($default) ? $default : 'unknown')
+                sprintf('Database connection [%s] not configured.', 'unknown')
             );
         }
 
-        $connections = [];
-        foreach ($rawConnections as $name => $connection) {
-            if (!is_string($name) || !is_array($connection)) {
-                continue;
-            }
-
-            $normalized = [];
-            foreach ($connection as $key => $value) {
-                if (is_string($key)) {
-                    $normalized[$key] = $value;
-                }
-            }
-
-            $connections[$name] = $normalized;
+        if (!is_array($rawConnections)) {
+            throw new InvalidConfigurationException(
+                sprintf('Database connection [%s] not configured.', $default)
+            );
         }
+
+        if (!isset($rawConnections[$default])) {
+            throw new InvalidConfigurationException(
+                sprintf('Database connection [%s] not configured.', $default)
+            );
+        }
+
+        $connections = $this->normalizeConnections($rawConnections);
 
         $dsn = $connections[$default] ?? null;
 
@@ -135,6 +138,48 @@ class DatabaseServiceProvider extends AbstractServiceProvider
                 return (new DatabaseManager($connections))->setDefaultConnection($database);
             }
         );
+    }
+
+    /**
+     * Normalize the configured connection descriptors.
+     *
+     * Connection entries with an integer key or a non-array value are skipped,
+     * and each remaining descriptor keeps only its string-keyed options.
+     *
+     * @param array<array-key, mixed> $rawConnections Raw connection descriptors.
+     * @return array<string, array<string, mixed>> Normalized connection descriptors.
+     */
+    private function normalizeConnections(array $rawConnections): array
+    {
+        /** @var array<string, array<array-key, mixed>> $filtered */
+        $filtered = array_filter(
+            $rawConnections,
+            static fn (mixed $connection, int|string $name): bool => is_string($name) && is_array($connection),
+            ARRAY_FILTER_USE_BOTH
+        );
+
+        return array_map(
+            fn (array $connection): array => $this->normalizeConnection($connection),
+            $filtered
+        );
+    }
+
+    /**
+     * Keep only the string-keyed options of a connection descriptor.
+     *
+     * @param array<array-key, mixed> $connection Raw connection options.
+     * @return array<string, mixed> Normalized connection options.
+     */
+    private function normalizeConnection(array $connection): array
+    {
+        /** @var array<string, mixed> $normalized */
+        $normalized = array_filter(
+            $connection,
+            static fn (int|string $key): bool => is_string($key),
+            ARRAY_FILTER_USE_KEY
+        );
+
+        return $normalized;
     }
 
     /**

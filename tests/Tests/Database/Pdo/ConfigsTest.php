@@ -358,6 +358,25 @@ final class ConfigsTest extends TestCase
         ConnectionFactory::make($config);
     }
 
+    public function testItCreatesAConnectionForASupportedDriver(): void
+    {
+        $config = [
+            'driver'   => 'sqlite',
+            'database' => ':memory:',
+        ];
+
+        $connection = ConnectionFactory::make($config);
+
+        $this->assertInstanceOf(SqliteConnection::class, $connection);
+    }
+
+    public function testItCannotCreateConnectionWithoutADriver(): void
+    {
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessageIsOrContains('Unsupported database driver [null].');
+        ConnectionFactory::make([]);
+    }
+
     /**
      * Build the DSN for a driver class without opening a real connection.
      *

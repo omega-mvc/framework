@@ -15,6 +15,7 @@ namespace Omega\Database;
 use Omega\Database\ConnectionInterface;
 use Omega\Database\Exceptions\InvalidConfigurationException;
 
+use function array_walk;
 use function sprintf;
 
 /**
@@ -95,13 +96,16 @@ class DatabaseManager implements ConnectionInterface
      */
     public function resetConnectionsForRequest(): void
     {
-        foreach ($this->connections as $connection) {
-            $connection->flushLogs();
+        array_walk(
+            $this->connections,
+            static function (ConnectionInterface $connection): void {
+                $connection->flushLogs();
 
-            if ($connection->inTransaction()) {
-                $connection->cancelTransaction();
+                if ($connection->inTransaction()) {
+                    $connection->cancelTransaction();
+                }
             }
-        }
+        );
     }
 
     /**
