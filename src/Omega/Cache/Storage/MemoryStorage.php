@@ -17,8 +17,10 @@ namespace Omega\Cache\Storage;
 use DateInterval;
 use DateTimeImmutable;
 use DateTimeInterface;
+use InvalidArgumentException;
 use Omega\Cache\AbstractCache;
 use Omega\Cache\Traits\CacheTimeTrait;
+use Psr\SimpleCache\InvalidArgumentException as PsrCacheInvalidArgumentException;
 
 use function array_key_exists;
 use function array_keys;
@@ -26,6 +28,8 @@ use function array_reduce;
 use function count;
 use function is_int;
 use function time;
+
+use const PHP_FLOAT_MAX;
 
 /**
  * In-memory array-based cache storage implementation.
@@ -43,7 +47,7 @@ use function time;
  * @link       https://omega-mvc.github.io
  * @author     Adriano Giovannini <agisoftt@gmail.com>
  * @copyright  Copyright (c) 2025 - 2026 Adriano Giovannini (https://omega-mvc.github.io)
- * @license   https://www.gnu.org/licenses/gpl-3.0-standalone.html     GPL-3.0-or-later
+ * @license    https://www.gnu.org/licenses/gpl-3.0-standalone.html     GPL-3.0-or-later
  * @version    2.0.0
  */
 class MemoryStorage extends AbstractCache
@@ -63,7 +67,6 @@ class MemoryStorage extends AbstractCache
      *   ],
      * ]
      * ```
-     *
      * @var array<string, array{value: mixed, timestamp?: int, mtime?: float}>
      */
     protected array $storage = [];
@@ -162,9 +165,6 @@ class MemoryStorage extends AbstractCache
 
     /**
      * {@inheritdoc}
-     */
-    /**
-     * {@inheritdoc}
      *
      * @param iterable<string, mixed> $values The set of key-value pairs to cache.
      */
@@ -187,6 +187,8 @@ class MemoryStorage extends AbstractCache
 
     /**
      * {@inheritdoc}
+     *
+     * @throws PsrCacheInvalidArgumentException if the argument passed at the cache is invalid.
      */
     public function increment(string $key, int $value): int
     {
@@ -199,7 +201,7 @@ class MemoryStorage extends AbstractCache
         $currentValue = $this->storage[$key]['value'] ?? null;
 
         if (false === is_int($currentValue)) {
-            throw new \InvalidArgumentException('Value to increment must be an integer.');
+            throw new InvalidArgumentException('Value to increment must be an integer.');
         }
 
         $newValue = $currentValue + $value;
@@ -279,6 +281,7 @@ class MemoryStorage extends AbstractCache
              * @return array{0: ?string, 1: float}
              */
             static function (array $state, string $key) use ($storage): array {
+                /** @noinspection PhpUnusedLocalVariableInspection */
                 [$oldestKey, $oldestMtime] = $state;
                 $mtime = (float) ($storage[$key]['mtime'] ?? 0);
 

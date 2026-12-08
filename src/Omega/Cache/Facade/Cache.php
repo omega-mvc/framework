@@ -33,27 +33,27 @@ use Omega\Facade\AbstractFacade;
  *
  * @category   Omega
  * @package    Cache
- * @subpackges Facade
+ * @subpackage Facade
  * @link       https://omega-mvc.github.io
  * @author     Adriano Giovannini <agisoftt@gmail.com>
  * @copyright  Copyright (c) 2025 - 2026 Adriano Giovannini (https://omega-mvc.github.io)
- * @license   https://www.gnu.org/licenses/gpl-3.0-standalone.html     GPL-3.0-or-later
+ * @license    https://www.gnu.org/licenses/gpl-3.0-standalone.html     GPL-3.0-or-later
  * @version    2.0.0
  *
- * @method static CacheManager   setDefaultDriver(CacheInterface $driver)
- * @method static CacheManager   setDriver(string $driver_name, $driver)
- * @method static CacheInterface driver(?string $driver_name = null)
- * @method static mixed          get(string $key, mixed $default = null)
- * @method static bool           set(string $key, mixed $value, DateInterval|int|null $ttl = null)
- * @method static bool           delete(string $key)
- * @method static bool           clear()
+ * @method static CacheManager setDefaultDriver(CacheInterface $driver)
+ * @method static CacheManager setDriver(string $driver_name, Closure|CacheInterface $driver)
+ * @method static CacheInterface getDriver(?string $driver_name = null)
+ * @method static mixed get(string $key, mixed $default = null)
+ * @method static bool set(string $key, mixed $value, DateInterval|int|null $ttl = null)
+ * @method static bool delete(string $key)
+ * @method static bool clear()
  * @method static iterable<string, mixed> getMultiple(iterable<string> $keys, mixed $default = null)
  * @method static bool setMultiple(iterable<string, mixed> $values, DateInterval|int|null $ttl = null)
  * @method static bool deleteMultiple(iterable<string> $keys)
- * @method static bool           has(string $key)
- * @method static int            increment(string $key, int $value)
- * @method static int            decrement(string $key, int $value)
- * @method static mixed          remember(string $key, Closure $callback, DateInterval|int|null $ttl)
+ * @method static bool has(string $key)
+ * @method static int increment(string $key, int $value)
+ * @method static int decrement(string $key, int $value)
+ * @method static mixed remember(string $key, Closure $callback, DateInterval|int|null $ttl)
  *
  * @see CacheManager
  */

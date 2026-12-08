@@ -1,5 +1,15 @@
 <?php
 
+/**
+ * Part of Omega - Cache Package.
+ *
+ * @link      https://omega-mvc.github.io
+ * @author    Adriano Giovannini <agisoftt@gmail.com>
+ * @copyright Copyright (c) 2025 - 2026 Adriano Giovannini (https://omega-mvc.github.io)
+ * @license   https://www.gnu.org/licenses/gpl-3.0-standalone.html     GPL-3.0-or-later
+ * @version   2.0.0
+ */
+
 /** @noinspection PhpComposerExtensionStubsInspection */
 
 declare(strict_types=1);
@@ -12,6 +22,7 @@ use DateTimeImmutable;
 use InvalidArgumentException;
 use Omega\Cache\AbstractCache;
 use Omega\Cache\Exceptions\CacheConfigurationException;
+use Psr\SimpleCache\InvalidArgumentException as PsrCacheInvalidArgumentException;
 
 use function apcu_clear_cache;
 use function apcu_delete;
@@ -30,12 +41,37 @@ use function is_float;
 use function is_int;
 use function iterator_to_array;
 
+/**
+ * APCu-backed cache storage implementation.
+ *
+ * Stores cache entries in the shared APCu memory segment, making them available
+ * across requests handled by the same PHP process pool. Every key is prefixed
+ * to namespace application entries, while APCu metadata supplies expiration
+ * and modification timestamps.
+ *
+ * APCu must be installed and enabled; {@see self::isSupported()} reports whether
+ * the current environment can use this driver.
+ *
+ * @category   Omega
+ * @package    Cache
+ * @subpackage Storage
+ * @link       https://omega-mvc.github.io
+ * @author     Adriano Giovannini <agisoftt@gmail.com>
+ * @copyright  Copyright (c) 2025 - 2026 Adriano Giovannini (https://omega-mvc.github.io)
+ * @license    https://www.gnu.org/licenses/gpl-3.0-standalone.html     GPL-3.0-or-later
+ * @version    2.0.0
+ */
 class ApcuStorage extends AbstractCache
 {
+    /** @var string Prefix applied to every cache key to namespace entries. */
     private string $prefix = '';
 
     /**
-     * @param array{ttl?: int|DateInterval, prefix?: string} $options
+     * Create a new APCu cache storage instance.
+     *
+     * @param array{ttl?: int|DateInterval, prefix?: string} $options Configuration options for the storage.
+     * @return void
+     * @throws CacheConfigurationException If the required "prefix" option is missing or empty.
      */
     public function __construct(array $options)
     {
@@ -48,15 +84,18 @@ class ApcuStorage extends AbstractCache
         $this->prefix = (string) $options['prefix'];
     }
 
+    /**
+     * {@inheritdoc}
+     */
     public static function isSupported(): bool
     {
         return extension_loaded('apcu') && apcu_enabled();
     }
 
     /**
-     * Get info of storage.
+     * {@inheritdoc}
      *
-     * @return array{value: mixed, timestamp?: int, mtime?: float}|array{}
+     * @throws PsrCacheInvalidArgumentException if the argument passed at the cache is invalid.
      */
     public function getInfo(string $key): array
     {
@@ -81,6 +120,9 @@ class ApcuStorage extends AbstractCache
         ];
     }
 
+    /**
+     * {@inheritdoc}
+     */
     public function get(string $key, mixed $default = null): mixed
     {
         $success = false;
@@ -89,21 +131,33 @@ class ApcuStorage extends AbstractCache
         return $success ? $value : $default;
     }
 
+    /**
+     * {@inheritdoc}
+     */
     public function set(string $key, mixed $value, int|DateInterval|null $ttl = null): bool
     {
         return apcu_store($this->prefix . $key, $value, $this->calculateTTL($ttl));
     }
 
+    /**
+     * {@inheritdoc}
+     */
     public function delete(string $key): bool
     {
         return apcu_delete($this->prefix . $key);
     }
 
+    /**
+     * {@inheritdoc}
+     */
     public function clear(): bool
     {
         return apcu_clear_cache();
     }
 
+    /**
+     * {@inheritdoc}
+     */
     public function getMultiple(iterable $keys, mixed $default = null): iterable
     {
         $keys   = is_array($keys) ? $keys : iterator_to_array($keys);
@@ -131,7 +185,10 @@ class ApcuStorage extends AbstractCache
     }
 
     /**
+     * {@inheritdoc}
+     *
      * @param iterable<string, mixed> $values The set of key-value pairs to cache.
+     * @return bool teturn true on success and false on failure.
      */
     public function setMultiple(iterable $values, int|DateInterval|null $ttl = null): bool
     {
@@ -145,6 +202,9 @@ class ApcuStorage extends AbstractCache
         return empty($result);
     }
 
+    /**
+     * {@inheritdoc}
+     */
     public function deleteMultiple(iterable $keys): bool
     {
         $prefixedKeys = [];
@@ -157,11 +217,20 @@ class ApcuStorage extends AbstractCache
         return empty($result);
     }
 
+    /**
+     * {@inheritdoc}
+     */
     public function has(string $key): bool
     {
         return apcu_exists($this->prefix . $key);
     }
 
+    /**
+     * {@inheritdoc}
+     *
+     * @throws InvalidArgumentException If the stored value is not an integer.
+     * @throws PsrCacheInvalidArgumentException if the argument passed at the cache is invalid.
+     */
     public function increment(string $key, int $value): int
     {
         if ($this->has($key) && false === is_int($this->get($key))) {
@@ -179,11 +248,21 @@ class ApcuStorage extends AbstractCache
         return $result;
     }
 
+    /**
+     * {@inheritdoc}
+     *
+     * @throws PsrCacheInvalidArgumentException if the argument passed at the cache is invalid.
+     */
     public function decrement(string $key, int $value): int
     {
         return $this->increment($key, $value * -1);
     }
 
+    /**
+     * {@inheritdoc}
+     *
+     * @throws PsrCacheInvalidArgumentException if the argument passed at the cache is invalid.
+     */
     public function remember(string $key, Closure $callback, int|DateInterval|null $ttl): mixed
     {
         $value = $this->get($key);
@@ -197,6 +276,14 @@ class ApcuStorage extends AbstractCache
         return $value;
     }
 
+    /**
+     * Convert a TTL expressed as seconds or a DateInterval into seconds.
+     *
+     * A null TTL falls back to the configured default TTL.
+     *
+     * @param int|DateInterval|null $ttl The TTL to convert.
+     * @return int The TTL in seconds.
+     */
     private function calculateTTL(int|DateInterval|null $ttl): int
     {
         if (null === $ttl) {

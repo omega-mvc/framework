@@ -23,8 +23,10 @@ use Omega\Cache\Exceptions\CacheConfigurationException;
 use Omega\Cache\Exceptions\CachePathException;
 use Omega\Cache\Exceptions\InvalidValueIncrementException;
 use Omega\Cache\Traits\CacheTimeTrait;
+use Psr\SimpleCache\InvalidArgumentException;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
+use SplFileInfo;
 
 use function array_slice;
 use function basename;
@@ -33,7 +35,9 @@ use function file_exists;
 use function file_get_contents;
 use function file_put_contents;
 use function implode;
+use function is_array;
 use function is_dir;
+use function is_float;
 use function is_int;
 use function mkdir;
 use function Omega\Application\slash;
@@ -189,7 +193,7 @@ class FileStorage extends AbstractCache
         );
 
         foreach ($files as $fileInfo) {
-            if (false === ($fileInfo instanceof \SplFileInfo)) {
+            if (false === ($fileInfo instanceof SplFileInfo)) {
                 continue; // @codeCoverageIgnore
             }
 
@@ -208,11 +212,9 @@ class FileStorage extends AbstractCache
 
     /**
      * {@inheritdoc}
-     */
-    /**
-     * {@inheritdoc}
      *
      * @param iterable<string, mixed> $values The set of key-value pairs to cache.
+     * @return bool teturn true on success and false on failure.
      */
     public function setMultiple(iterable $values, int|DateInterval|null $ttl = null): bool
     {
@@ -239,6 +241,7 @@ class FileStorage extends AbstractCache
      * {@inheritdoc}
      *
      * @throws InvalidValueIncrementException if the current cache value is not an integer and cannot be incremented.
+     * @throws InvalidArgumentException if the argument passed at the cache is invalid.
      */
     public function increment(string $key, int $value): int
     {
@@ -265,9 +268,7 @@ class FileStorage extends AbstractCache
     }
 
     /**
-     * Get info of storage.
-     *
-     * @return array{value: mixed, timestamp?: int, mtime?: float}|array{}
+     * {@inheritdoc}
      */
     public function getInfo(string $key): array
     {

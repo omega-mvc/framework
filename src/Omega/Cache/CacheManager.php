@@ -55,7 +55,7 @@ class CacheManager implements CacheInterface
     private string $defaultDriverName;
 
     /**
-     * Initializes a new CacheFactory instance with the specified default cache driver.
+     * Initializes a new CacheManager instance with the specified default cache driver.
      *
      * This constructor registers the provided cache driver as the default driver
      * and ensures that all subsequent cache operations (via getDriver() or
@@ -161,6 +161,7 @@ class CacheManager implements CacheInterface
 
         return $this->resolve($driverName);
     }
+
     /**
      * Magic method to delegate cache operations to the default driver.
      *
@@ -231,7 +232,7 @@ class CacheManager implements CacheInterface
      * {@inheritdoc}
      *
      * @param iterable<string, mixed> $values The key-value pairs to store.
-     *
+     * @return bool teturn true on success and false on failure.
      * @throws UnknownStorageException if a requested cache storage driver is unknown, unregistered, or unsupported.
      */
     public function setMultiple(iterable $values, int|DateInterval|null $ttl = null): bool

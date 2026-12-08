@@ -19,6 +19,9 @@ use DateInterval;
 use DateTimeInterface;
 use Omega\Cache\Exceptions\CacheConfigurationException;
 use Omega\Cache\Storage\StorageInterface;
+use Psr\SimpleCache\InvalidArgumentException as PsrCacheInvalidArgumentException;
+
+use function is_int;
 
 /**
  * Class AbstractCache
@@ -85,6 +88,7 @@ abstract class AbstractCache implements CacheInterface, StorageInterface
      * @param iterable<string> $keys A list of cache keys to retrieve.
      * @param mixed $default The default value for missing keys.
      * @return iterable<string, mixed> An associative list of key => value pairs.
+     * @throws PsrCacheInvalidArgumentException if the argument passed at the cache is invalid.
      */
     public function getMultiple(iterable $keys, mixed $default = null): iterable
     {
@@ -102,6 +106,7 @@ abstract class AbstractCache implements CacheInterface, StorageInterface
      *
      * @param iterable<string> $keys A list of keys to remove from cache.
      * @return bool True if all provided keys were successfully deleted, false otherwise.
+     * @throws PsrCacheInvalidArgumentException if the argument passed at the cache is invalid.
      */
     public function deleteMultiple(iterable $keys): bool
     {
@@ -141,6 +146,7 @@ abstract class AbstractCache implements CacheInterface, StorageInterface
      * @param Closure $callback The callback to generate the value if not cached.
      * @param int|DateInterval|null $ttl Optional TTL for the cached value.
      * @return mixed The cached or newly computed value.
+     * @throws PsrCacheInvalidArgumentException if the argument passed at the cache is invalid.
      */
     public function remember(string $key, Closure $callback, int|DateInterval|null $ttl): mixed
     {
@@ -163,6 +169,9 @@ abstract class AbstractCache implements CacheInterface, StorageInterface
         return [];
     }
 
+    /**
+     * {@inheritdoc}
+     */
     public function calculateExpirationTimestamp(int|DateInterval|DateTimeInterface|null $ttl): int
     {
         return 0;

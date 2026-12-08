@@ -1,14 +1,28 @@
 <?php
 
+/**
+ * Part of Omega - Cache Package.
+ *
+ * @link      https://omega-mvc.github.io
+ * @author    Adriano Giovannini <agisoftt@gmail.com>
+ * @copyright Copyright (c) 2025 - 2026 Adriano Giovannini (https://omega-mvc.github.io)
+ * @license   https://www.gnu.org/licenses/gpl-3.0-standalone.html     GPL-3.0-or-later
+ * @version   2.0.0
+ */
+
 /** @noinspection PhpComposerExtensionStubsInspection */
 
 declare(strict_types=1);
 
 namespace Omega\Cache\Storage;
 
+use Closure;
 use DateInterval;
+use DateTimeImmutable;
 use Memcached as PhpMemcached;
+use MemcachedException;
 use Omega\Cache\AbstractCache;
+use Psr\SimpleCache\InvalidArgumentException;
 
 use function array_walk;
 use function extension_loaded;
@@ -17,13 +31,39 @@ use function is_string;
 use function serialize;
 use function unserialize;
 
+/**
+ * Memcached-backed cache storage implementation.
+ *
+ * Stores serialized cache entries in one or more Memcached servers. The
+ * constructor accepts either a single host/port pair or an explicit server
+ * list, together with optional SASL credentials, a connection timeout, and a
+ * key prefix. Expiration values are converted to whole seconds before being
+ * passed to Memcached.
+ *
+ * The Memcached extension must be installed and a server must be reachable;
+ * {@see self::isSupported()} reports whether the current environment can use
+ * this driver.
+ *
+ * @category   Omega
+ * @package    Cache
+ * @subpackage Storage
+ * @link       https://omega-mvc.github.io
+ * @author     Adriano Giovannini <agisoftt@gmail.com>
+ * @copyright  Copyright (c) 2025 - 2026 Adriano Giovannini (https://omega-mvc.github.io)
+ * @license    https://www.gnu.org/licenses/gpl-3.0-standalone.html     GPL-3.0-or-later
+ * @version    2.0.0
+ */
 class MemcachedStorage extends AbstractCache
 {
+    /** @var PhpMemcached The underlying Memcached client. */
     private PhpMemcached $memcached;
 
-    private string $prefix = '';
+    /** @var string Prefix applied to every cache key to namespace entries. */
+    private string $prefix;
 
     /**
+     * Create a new Memcached cache storage instance.
+     *
      * @param array{
      *     ttl?: int|DateInterval,
      *     servers?: list<array{host: string, port: int}>,
@@ -33,7 +73,8 @@ class MemcachedStorage extends AbstractCache
      *     password?: string,
      *     prefix?: string,
      *     timeout?: int,
-     * } $options
+     * } $options Configuration options for the storage.
+     * @return void
      */
     public function __construct(array $options)
     {
@@ -86,6 +127,9 @@ class MemcachedStorage extends AbstractCache
         $this->prefix = (string) ($options['prefix'] ?? '');
     }
 
+    /**
+     * {@inheritdoc}
+     */
     public static function isSupported(): bool
     {
         if (!extension_loaded('memcached')) {
@@ -99,11 +143,14 @@ class MemcachedStorage extends AbstractCache
             $memcached->getVersion();
 
             return $memcached->getResultCode() === PhpMemcached::RES_SUCCESS;
-        } catch (\MemcachedException) { // @codeCoverageIgnore
+        } catch (MemcachedException) { // @codeCoverageIgnore
             return false; // @codeCoverageIgnore
         }
     }
 
+    /**
+     * {@inheritdoc}
+     */
     public function get(string $key, mixed $default = null): mixed
     {
         $value = $this->memcached->get($this->prefix . $key);
@@ -119,6 +166,9 @@ class MemcachedStorage extends AbstractCache
         return unserialize($value, ['allowed_classes' => false]);
     }
 
+    /**
+     * {@inheritdoc}
+     */
     public function set(string $key, mixed $value, int|DateInterval|null $ttl = null): bool
     {
         $serializedValue = serialize($value);
@@ -127,16 +177,27 @@ class MemcachedStorage extends AbstractCache
         return $this->memcached->set($this->prefix . $key, $serializedValue, $seconds);
     }
 
+    /**
+     * {@inheritdoc}
+     */
     public function delete(string $key): bool
     {
         return $this->memcached->delete($this->prefix . $key);
     }
 
+    /**
+     * {@inheritdoc}
+     */
     public function clear(): bool
     {
         return $this->memcached->flush();
     }
 
+    /**
+     * {@inheritdoc}
+     *
+     * @throws InvalidArgumentException if the argument passed at the cache is invalid.
+     */
     public function getMultiple(iterable $keys, mixed $default = null): iterable
     {
         $result = [];
@@ -149,7 +210,10 @@ class MemcachedStorage extends AbstractCache
     }
 
     /**
+     * {@inheritdoc}
+     *
      * @param iterable<string, mixed> $values The set of key-value pairs to cache.
+     * @return bool teturn true on success and false on failure.
      */
     public function setMultiple(iterable $values, int|DateInterval|null $ttl = null): bool
     {
@@ -164,6 +228,11 @@ class MemcachedStorage extends AbstractCache
         return $success;
     }
 
+    /**
+     * {@inheritdoc}
+     *
+     * @throws InvalidArgumentException if the argument passed at the cache is invalid.
+     */
     public function deleteMultiple(iterable $keys): bool
     {
         $success = true;
@@ -177,6 +246,9 @@ class MemcachedStorage extends AbstractCache
         return $success;
     }
 
+    /**
+     * {@inheritdoc}
+     */
     public function has(string $key): bool
     {
         $this->memcached->get($this->prefix . $key);
@@ -184,6 +256,11 @@ class MemcachedStorage extends AbstractCache
         return PhpMemcached::RES_NOTFOUND !== $this->memcached->getResultCode();
     }
 
+    /**
+     * {@inheritdoc}
+     *
+     * @throws InvalidArgumentException If the stored value is not an integer.
+     */
     public function increment(string $key, int $value): int
     {
         if (false === $this->has($key)) {
@@ -205,12 +282,22 @@ class MemcachedStorage extends AbstractCache
         return $newValue;
     }
 
+    /**
+     * {@inheritdoc}
+     *
+     * @throws InvalidArgumentException if the argument passed at the cache is invalid.
+     */
     public function decrement(string $key, int $value): int
     {
         return $this->increment($key, -1 * $value);
     }
 
-    public function remember(string $key, \Closure $callback, int|DateInterval|null $ttl): mixed
+    /**
+     * {@inheritdoc}
+     *
+     * @throws InvalidArgumentException if the argument passed at the cache is invalid.
+     */
+    public function remember(string $key, Closure $callback, int|DateInterval|null $ttl): mixed
     {
         $value = $this->get($key);
 
@@ -224,6 +311,12 @@ class MemcachedStorage extends AbstractCache
         return $value;
     }
 
+    /**
+     * Convert a TTL expressed as seconds or a DateInterval into seconds.
+     *
+     * @param int|DateInterval|null $ttl The TTL to convert.
+     * @return int The TTL in seconds.
+     */
     private function calculateTTLInSeconds(int|DateInterval|null $ttl): int
     {
         if (null === $ttl) {
@@ -237,6 +330,11 @@ class MemcachedStorage extends AbstractCache
         return $ttl;
     }
 
+    /**
+     * Resolve the configured default TTL to whole seconds.
+     *
+     * @return int The default TTL in seconds.
+     */
     private function resolveDefaultTTL(): int
     {
         if ($this->defaultTTL instanceof DateInterval) {
@@ -246,9 +344,15 @@ class MemcachedStorage extends AbstractCache
         return $this->defaultTTL;
     }
 
+    /**
+     * Convert a DateInterval into a number of seconds from the current time.
+     *
+     * @param DateInterval $interval The interval to convert.
+     * @return int The interval length in seconds.
+     */
     private function intervalToSeconds(DateInterval $interval): int
     {
-        $now = new \DateTimeImmutable();
+        $now = new DateTimeImmutable();
 
         return $now->add($interval)->getTimestamp() - $now->getTimestamp();
     }

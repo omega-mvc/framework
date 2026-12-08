@@ -15,6 +15,8 @@ declare(strict_types=1);
 namespace Omega\Cache;
 
 use DateInterval;
+use Exception;
+use Omega\Cache\Exceptions\CachePathException;
 use Omega\Cache\Storage\ApcuStorage;
 use Omega\Cache\Storage\FileStorage;
 use Omega\Cache\Storage\MemcachedStorage;
@@ -92,7 +94,6 @@ class CacheServiceProvider extends AbstractServiceProvider
         $default  = $config['cache']['default'];
         $adapters = $config['cache']['storage'];
 
-        // Registrazione di tutti i driver
         foreach ($adapters as $name => $options) {
             $this->app->set("cache.$name", fn (): CacheInterface => $this->createAdapter($name, $options));
         }
@@ -116,7 +117,7 @@ class CacheServiceProvider extends AbstractServiceProvider
     /**
      * Create a cache storage adapter from the given driver name and options.
      *
-     * @param string $name    The cache driver name.
+     * @param string $name The cache driver name.
      * @param array{
      *     ttl?: int|DateInterval,
      *     path?: string,
@@ -131,6 +132,9 @@ class CacheServiceProvider extends AbstractServiceProvider
      *     timeout?: int,
      * } $options The driver-specific configuration options.
      * @return CacheInterface The instantiated cache storage adapter.
+     * @throws RuntimeException If the configured cache driver is not supported.
+     * @throws CachePathException
+     * @throws Exception
      */
     private function createAdapter(string $name, array $options): CacheInterface
     {
@@ -161,6 +165,7 @@ class CacheServiceProvider extends AbstractServiceProvider
      *     timeout?: int,
      * } $options The Redis driver configuration options.
      * @return RedisStorage The resolved Redis cache storage adapter.
+     * @throws Exception
      */
     private function createRedis(array $options): RedisStorage
     {
