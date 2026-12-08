@@ -21,7 +21,6 @@ use function array_key_exists;
 use function array_map;
 use function array_slice;
 use function array_values;
-use function count;
 use function explode;
 use function is_array;
 
