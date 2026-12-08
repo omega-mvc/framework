@@ -24,7 +24,6 @@ use Psr\SimpleCache\InvalidArgumentException as PsrCacheInvalidArgumentException
 use Redis;
 use RedisException;
 
-use function extension_loaded;
 use function is_int;
 use function is_string;
 use function serialize;
