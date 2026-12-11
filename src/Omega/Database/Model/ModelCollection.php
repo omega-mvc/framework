@@ -20,6 +20,8 @@ use Omega\Database\Query\Delete;
 use Omega\Database\Query\Update;
 use Traversable;
 
+use function array_filter;
+use function array_map;
 use function array_merge;
 use function array_values;
 use function is_int;
@@ -68,15 +70,13 @@ class ModelCollection extends Collection
      */
     public function getPrimaryKey(): array
     {
-        $primaryKeys = [];
-        foreach ($this->collection as $model) {
-            $value = $model->getPrimaryKey();
-            if (is_int($value) || is_string($value)) {
-                $primaryKeys[] = $value;
-            }
-        }
-
-        return $primaryKeys;
+        return array_values(array_filter(
+            array_map(
+                static fn (Model $model): mixed => $model->getPrimaryKey(),
+                $this->collection
+            ),
+            static fn (mixed $value): bool => is_int($value) || is_string($value)
+        ));
     }
 
     /**

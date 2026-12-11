@@ -20,6 +20,7 @@ namespace Omega\Database\Query;
 use Omega\Database\ConnectionInterface;
 use InvalidArgumentException;
 
+use function array_walk;
 use function implode;
 use function in_array;
 use function is_bool;
@@ -203,16 +204,18 @@ abstract class AbstractQuery
     {
         $query     = [];
         $tableName = null === $this->subQuery ? $this->table : $this->subQuery->getAlias();
-        foreach ($filters['filters'] as $fieldName => $fieldValue) {
-            $value      = $fieldValue['value'];
-            $comparison = $fieldValue['comparison'];
-            $column     = str_contains($fieldName, '.') ? $fieldName : "{$tableName}.{$fieldName}";
-            $bind       = $fieldValue['bind'];
 
-            if ($value !== '') {
-                $query[] = "({$column} {$comparison} :{$bind})";
+        array_walk(
+            $filters['filters'],
+            function (array $fieldValue, string $fieldName) use (&$query, $tableName): void {
+                if ('' === $fieldValue['value']) {
+                    return;
+                }
+
+                $column = str_contains($fieldName, '.') ? $fieldName : "{$tableName}.{$fieldName}";
+                $query[] = "({$column} {$fieldValue['comparison']} :{$fieldValue['bind']})";
             }
-        }
+        );
 
         return $filters['strict']
             ? implode(' AND ', $query)
@@ -228,13 +231,13 @@ abstract class AbstractQuery
     {
         $values = [];
 
-        foreach ($this->binds as $bind) {
+        array_walk($this->binds, function (Bind $bind) use (&$values): void {
             if ($bind->hasBind()) {
-                continue;
+                return;
             }
 
             $values[$bind->getBind()] = $this->quoteBindValue($bind->getValue());
-        }
+        });
 
         return strtr($this->builder(), $values);
     }
@@ -293,13 +296,13 @@ abstract class AbstractQuery
         $value    = [];
         $columns  = [];
 
-        foreach ($this->binds as $bind) {
+        array_walk($this->binds, function (Bind $bind) use (&$bindName, &$value, &$columns): void {
             $bindName[] = $bind->getBind();
             $value[]    = $bind->getValue();
             if (!in_array($bind->getColumnName(), $columns)) {
                 $columns[] = $bind->getColumnName();
             }
-        }
+        });
 
         return [$bindName, $value, $columns];
     }

@@ -18,6 +18,7 @@ use Omega\Database\Schema\Query;
 use Omega\Database\Schema\SchemaConnectionInterface;
 use Omega\Database\Schema\Table\Attributes\DataType;
 
+use function array_map;
 use function array_merge;
 use function count;
 use function implode;
@@ -198,13 +199,10 @@ class Create extends Query
      */
     private function getColumns(): array
     {
-        $res = [];
-
-        foreach ($this->columns as $attribute) {
-            $res[] = $attribute->__toString();
-        }
-
-        return $res;
+        return array_map(
+            fn (Column|DataType $attribute): string => $attribute->__toString(),
+            $this->columns
+        );
     }
 
     /**

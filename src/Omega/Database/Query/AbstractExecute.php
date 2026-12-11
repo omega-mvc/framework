@@ -14,6 +14,8 @@ declare(strict_types=1);
 
 namespace Omega\Database\Query;
 
+use function array_walk;
+
 /**
  * Abstract base class for executable queries.
  *
@@ -47,11 +49,11 @@ abstract class AbstractExecute extends AbstractQuery
         if ($this->query != null) {
             $this->pdo->query($this->query);
 
-            foreach ($this->binds as $bind) {
+            array_walk($this->binds, function (Bind $bind): void {
                 if (!$bind->hasBind()) {
                     $this->pdo->bind($bind->getBind(), $bind->getValue());
                 }
-            }
+            });
 
             $this->pdo->execute();
 

@@ -12,6 +12,7 @@ use PHPUnit\Framework\Attributes\CoversClass;
  * @property-read array<array-key, mixed> $profile
  * @property mixed                        $stat
  * @property-read array<array-key, mixed> $orders
+ * @property-read array<int, array<array-key, mixed>> $get
  */
 #[CoversClass(Model::class)]
 class User extends Model

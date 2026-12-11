@@ -19,7 +19,6 @@ use ArrayIterator;
 use Closure;
 use Exception;
 use IteratorAggregate;
-use LogicException;
 use Omega\Database\ConnectionInterface;
 use Omega\Database\Query\AbstractQuery;
 use Omega\Database\Query\Bind;
@@ -33,14 +32,16 @@ use Omega\Event\Events\ModelEvent;
 use ReturnTypeWillChange;
 use Traversable;
 
+use function array_all;
 use function array_filter;
 use function array_key_exists;
 use function array_key_first;
 use function array_keys;
+use function array_map;
+use function array_walk;
 use function class_exists;
+use function gettype;
 use function in_array;
-use function is_bool;
-use function is_int;
 use function is_string;
 use function key_exists;
 use function max;
@@ -128,10 +129,7 @@ class Model implements ArrayAccess, IteratorAggregate
     {
         $this->pdo        = $pdo;
         $this->columns    = $this->fresh = $column;
-        $shortName = static::class;
-        if (false !== ($pos = strrpos($shortName, '\\'))) {
-            $shortName = substr($shortName, $pos + 1);
-        }
+        $shortName = substr((string) strrchr('\\' . static::class, '\\'), 1);
         $this->tableName ??= strtolower($shortName);
         $this->where = new Where($this->tableName);
     }
@@ -378,28 +376,32 @@ class Model implements ArrayAccess, IteratorAggregate
      */
     public function get(): ModelCollection
     {
-        /** @var ModelCollection<array-key, static> $collection */
-        $collection = new ModelCollection([], $this);
-
-        foreach ($this->columns as $column) {
-            $where = new Where($this->tableName);
-            if (array_key_exists($this->primaryKey, $column)) {
-                $value = $column[$this->primaryKey];
-                if (is_bool($value) || is_int($value) || is_string($value) || null === $value) {
-                    $where->equal($this->primaryKey, $value);
+        /** @var array<array-key, static> $models */
+        $models = array_map(
+            function (array $column): Model {
+                $where = new Where($this->tableName);
+                if (array_key_exists($this->primaryKey, $column)) {
+                    $value = $column[$this->primaryKey];
+                    if (in_array(gettype($value), ['boolean', 'integer', 'string', 'NULL'], true)) {
+                        $where->equal($this->primaryKey, $value);
+                    }
                 }
-            }
 
-            $collection->push(new static($this->pdo, [])->setUp(
-                $this->tableName,
-                [$column],
-                $this->pdo,
-                $where,
-                $this->primaryKey,
-                $this->stash,
-                $this->resistant
-            ));
-        }
+                return new static($this->pdo, [])->setUp(
+                    $this->tableName,
+                    [$column],
+                    $this->pdo,
+                    $where,
+                    $this->primaryKey,
+                    $this->stash,
+                    $this->resistant
+                );
+            },
+            $this->columns
+        );
+
+        /** @var ModelCollection<array-key, static> $collection */
+        $collection = new ModelCollection($models, $this);
 
         return $collection;
     }
@@ -412,24 +414,25 @@ class Model implements ArrayAccess, IteratorAggregate
     public function insert(): bool
     {
         $insert = Query::from($this->tableName, $this->pdo);
-        foreach ($this->columns as $column) {
-            $values = [];
-            foreach ($column as $key => $value) {
-                if (
-                    is_string($key)
-                    && (is_bool($value) || is_int($value) || is_string($value) || null === $value)
-                ) {
-                    $values[$key] = $value;
-                }
-            }
 
-            $success = $insert->insert()
-                ->values($values)
-                ->execute();
+        $success = array_all(
+            $this->columns,
+            function (array $column) use ($insert): bool {
+                $values = array_filter(
+                    $column,
+                    static fn (mixed $value, int|string $key): bool => is_string($key)
+                        && in_array(gettype($value), ['boolean', 'integer', 'string', 'NULL'], true),
+                    ARRAY_FILTER_USE_BOTH
+                );
 
-            if (!$success) {
-                return false;
+                return $insert->insert()
+                    ->values($values)
+                    ->execute();
             }
+        );
+
+        if (!$success) {
+            return false;
         }
 
         $this->dispatchEvent('model.created', ModelEvent::created($this));
@@ -628,26 +631,25 @@ class Model implements ArrayAccess, IteratorAggregate
             return false;
         }
 
-        foreach (array_keys($this->columns) as $key) {
-            if (
-                !array_key_exists($column, $this->columns[$key])
-                || !array_key_exists($column, $this->fresh[$key])
-            ) {
-                throw new Exception(
-                    sprintf(
-                        "Column {%s} is not in table `{%s}`.",
-                        $column,
-                        $this->tableName
-                    )
-                );
-            }
+        return array_all(
+            array_keys($this->columns),
+            function (int|string $key) use ($column): bool {
+                if (
+                    !array_key_exists($column, $this->columns[$key])
+                    || !array_key_exists($column, $this->fresh[$key])
+                ) {
+                    throw new Exception(
+                        sprintf(
+                            "Column {%s} is not in table `{%s}`.",
+                            $column,
+                            $this->tableName
+                        )
+                    );
+                }
 
-            if (false === ($this->columns[$key][$column] === $this->fresh[$key][$column])) {
-                return false;
+                return $this->columns[$key][$column] === $this->fresh[$key][$column];
             }
-        }
-
-        return true;
+        );
     }
 
     /**
@@ -670,34 +672,26 @@ class Model implements ArrayAccess, IteratorAggregate
      */
     public function changes(): array
     {
-        $change = [];
         $column = $this->firstColumn($current);
+        $fresh  = null === $current || false === array_key_exists($current, $this->fresh)
+            ? null
+            : $this->fresh[$current];
 
-        if (null === $current || false === array_key_exists($current, $this->fresh)) {
-            foreach ($column as $key => $value) {
-                if (
-                    is_string($key)
-                    && (is_bool($value) || is_int($value) || is_string($value) || null === $value)
-                ) {
-                    $change[$key] = $value;
+        /** @var array<string, bool|int|string|null> $changes */
+        $changes = array_filter(
+            $column,
+            static function (mixed $value, int|string $key) use ($fresh): bool {
+                if (!is_string($key) || !in_array(gettype($value), ['boolean', 'integer', 'string', 'NULL'], true)) {
+                    return false;
                 }
-            }
 
-            return $change;
-        }
+                return null === $fresh
+                    || (array_key_exists($key, $fresh) && $fresh[$key] !== $value);
+            },
+            ARRAY_FILTER_USE_BOTH
+        );
 
-        foreach ($column as $key => $value) {
-            if (
-                is_string($key)
-                && (is_bool($value) || is_int($value) || is_string($value) || null === $value)
-                && array_key_exists($key, $this->fresh[$current])
-                && $this->fresh[$current][$key] !== $value
-            ) {
-                $change[$key] = $value;
-            }
-        }
-
-        return $change;
+        return $changes;
     }
 
     /**
@@ -895,7 +889,7 @@ class Model implements ArrayAccess, IteratorAggregate
     {
         $model         = new static($pdo, [$column]);
         $model->where  = new Where($model->tableName);
-        if (is_bool($id) || is_int($id) || is_string($id) || null === $id) {
+        if (in_array(gettype($id), ['boolean', 'integer', 'string', 'NULL'], true)) {
             $model->where->equal($model->primaryKey, $id);
         }
 
@@ -947,7 +941,7 @@ class Model implements ArrayAccess, IteratorAggregate
     {
         $model  = new static($pdo, []);
         $where  = $model->identifier();
-        if (is_bool($value) || is_int($value) || is_string($value) || null === $value) {
+        if (in_array(gettype($value), ['boolean', 'integer', 'string', 'NULL'], true)) {
             $where->equal($columnName, $value);
         }
         $model->read();
@@ -1068,10 +1062,6 @@ class Model implements ArrayAccess, IteratorAggregate
             AbstractQuery::class
         );
 
-        if (null === $sql) {
-            throw new LogicException('Unable to bind the query compiler closure.');
-        }
-
         return [$sql(), $query->getBinds()];
     }
 
@@ -1088,11 +1078,11 @@ class Model implements ArrayAccess, IteratorAggregate
         [$query, $binds] = $this->builder($baseQuery);
 
         $this->pdo->query($query);
-        foreach ($binds as $bind) {
+        array_walk($binds, function (Bind $bind): void {
             if (!$bind->hasBind()) {
                 $this->pdo->bind($bind->getBind(), $bind->getValue());
             }
-        }
+        });
 
         return $this->pdo->resultset();
     }
@@ -1111,11 +1101,11 @@ class Model implements ArrayAccess, IteratorAggregate
 
         if ($query != null) {
             $this->pdo->query($query);
-            foreach ($binds as $bind) {
+            array_walk($binds, function (Bind $bind): void {
                 if (!$bind->hasBind()) {
                     $this->pdo->bind($bind->getBind(), $bind->getValue());
                 }
-            }
+            });
 
             $this->pdo->execute();
 

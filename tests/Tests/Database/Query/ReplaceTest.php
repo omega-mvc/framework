@@ -6,11 +6,13 @@ namespace Tests\Database\Query;
 
 use Omega\Database\ConnectionInterface;
 use Omega\Database\Query\Query;
+use Omega\Database\Query\Replace;
 use Omega\Database\Schema\SchemaConnection;
 use PHPUnit\Framework\Attributes\CoversClass;
 use Tests\TestCase;
 
 #[CoversClass(Query::class)]
+#[CoversClass(Replace::class)]
 final class ReplaceTest extends TestCase
 {
     protected function setUp(): void
@@ -108,6 +110,16 @@ final class ReplaceTest extends TestCase
         $this->assertEquals(
             "REPLACE INTO test (a, c, e) VALUES ('b', 'd', 'f'), ('b', 'd', 'f')",
             $insert->queryBind()
+        );
+    }
+
+    public function testItBuildsAReplaceQueryWithoutValues(): void
+    {
+        $replace = Query::from('test', $this->pdo)->replace();
+
+        $this->assertSame(
+            'REPLACE INTO test () VALUES ',
+            $replace->__toString()
         );
     }
 }

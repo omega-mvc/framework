@@ -22,6 +22,7 @@ use Omega\Database\Query\Traits\ConditionTrait;
 use Omega\Database\Query\Traits\SubQueryTrait;
 
 use function array_filter;
+use function array_map;
 use function array_merge;
 use function count;
 use function implode;
@@ -147,12 +148,13 @@ class Update extends AbstractExecute
      */
     protected function builder(): string
     {
-        $setter = [];
-        foreach ($this->binds as $bind) {
-            if ($bind->hasColumName()) {
-                $setter[] = $bind->getColumnName() . ' = ' . $bind->getBind();
-            }
-        }
+        $setter = array_map(
+            static fn (Bind $bind): string => $bind->getColumnName() . ' = ' . $bind->getBind(),
+            array_filter(
+                $this->binds,
+                static fn (Bind $bind): bool => $bind->hasColumName()
+            )
+        );
 
         $build          = [];
         $build['join']  = $this->getJoin();

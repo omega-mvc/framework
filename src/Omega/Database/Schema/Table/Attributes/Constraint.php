@@ -189,7 +189,7 @@ class Constraint
      */
     public function unsigned(): self
     {
-        if (false === preg_match('/^(int|tinyint|bigint|smallint)(\(\d+\))?$/', $this->dataType)) {
+        if (1 !== preg_match('/^(int|tinyint|bigint|smallint)(\(\d+\))?$/', $this->dataType)) {
             throw new Exception('Cant use UNSIGNED not integer datatype.');
         }
         $this->unsigned = 'UNSIGNED';

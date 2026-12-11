@@ -4,7 +4,5 @@ composer.lock
 phpcs.xml
 phpstan.neon
 phpunit.xml
-note.txt
-LLM.md
-/cache
-dump.rdb
+cache/
+

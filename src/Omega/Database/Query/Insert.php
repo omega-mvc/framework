@@ -20,6 +20,7 @@ use Omega\Database\ConnectionInterface;
 
 use function array_chunk;
 use function array_filter;
+use function array_walk;
 use function count;
 use function implode;
 use function max;
@@ -116,12 +117,12 @@ class Insert extends AbstractExecute
      */
     public function rows(array $rows): self
     {
-        foreach ($rows as $index => $values) {
-            foreach ($values as $bind => $value) {
+        array_walk($rows, function (array $values, int $index): void {
+            array_walk($values, function (string|int|bool|null $value, string $bind) use ($index): void {
                 $this->binds[] = Bind::set($bind, $value, $bind)
                     ->prefixBind(':bind_' . $index . '_');
-            }
-        }
+            });
+        });
 
         return $this;
     }

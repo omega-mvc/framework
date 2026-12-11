@@ -66,17 +66,17 @@ final class Select extends AbstractFetch
         ConnectionInterface $pdo,
         ?array $options = null
     ) {
-        $this->subQuery = $tableName instanceof InnerQuery
-            ? $tableName
-            : new InnerQuery(table: $tableName);
+        if ($tableName instanceof InnerQuery) {
+            $this->subQuery = $tableName;
+
+            // inherit binds from subquery
+            $this->binds = $tableName->getBind();
+        } else {
+            $this->subQuery = new InnerQuery(table: $tableName);
+        }
 
         $this->column = $columnsName;
         $this->pdo    = $pdo;
-
-        // inherit binds from subquery
-        if ($tableName instanceof InnerQuery) {
-            $this->binds = $tableName->getBind();
-        }
 
         $column      = implode(', ', $columnsName);
         $this->query = $options['query'] ?? "SELECT {$column} FROM { $this->subQuery}";

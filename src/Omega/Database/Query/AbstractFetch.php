@@ -16,6 +16,8 @@ namespace Omega\Database\Query;
 
 use Omega\Collection\Collection;
 
+use function array_walk;
+
 /**
  * Abstract base class for fetchable queries.
  *
@@ -61,11 +63,13 @@ abstract class AbstractFetch extends AbstractQuery
         $this->builder();
 
         $this->pdo->query($this->query);
-        foreach ($this->binds as $bind) {
+
+        array_walk($this->binds, function (Bind $bind): void {
             if (!$bind->hasBind()) {
                 $this->pdo->bind($bind->getBind(), $bind->getValue());
             }
-        }
+        });
+
         $result = $this->pdo->single();
 
         return $result === false ? [] : $result;
@@ -83,11 +87,12 @@ abstract class AbstractFetch extends AbstractQuery
         $this->builder();
 
         $this->pdo->query($this->query);
-        foreach ($this->binds as $bind) {
+
+        array_walk($this->binds, function (Bind $bind): void {
             if (!$bind->hasBind()) {
                 $this->pdo->bind($bind->getBind(), $bind->getValue());
             }
-        }
+        });
 
         return $this->pdo->resultset();
     }

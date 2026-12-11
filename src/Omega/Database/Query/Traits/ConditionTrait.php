@@ -19,6 +19,7 @@ namespace Omega\Database\Query\Traits;
 
 use Omega\Database\Query\Bind;
 
+use function array_walk;
 use function implode;
 use function str_replace;
 
@@ -79,13 +80,15 @@ trait ConditionTrait
     {
         $this->where[] = $whereCondition;
 
-        foreach ($binder as $bind) {
+        array_walk($binder, function (Bind|array $bind): void {
             if ($bind instanceof Bind) {
                 $this->binds[] = $bind;
-                continue;
+
+                return;
             }
+
             $this->binds[] = Bind::set($bind[0], $bind[1])->prefixBind('');
-        }
+        });
 
         return $this;
     }
